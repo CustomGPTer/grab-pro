@@ -31,7 +31,9 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -40,6 +42,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -87,11 +90,33 @@ fun OpeningFrame(ms: Float) {
         Modifier
             .fillMaxSize()
             .graphicsLayer { alpha = 1f - out }
-            .background(Color(0xFF0A0A0D))
+            .background(Brush.verticalGradient(listOf(Color(0xFF1C0910), Color(0xFF0B0A0E), Color(0xFF060609))))
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
             .semantics { contentDescription = "Grab Pro" },
         contentAlignment = Alignment.Center,
     ) {
+        // Slowly turning light rays behind the mark, fading out towards the edges.
+        Canvas(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
+            val c = Offset(size.width / 2f, size.height / 2f - 60.dp.toPx())
+            val r = 420.dp.toPx()
+            val bands = List(36) { if (it % 2 == 0) Color(0xFFFF3B55).copy(alpha = 0.10f * glow) else Color.Transparent }
+            rotate(-30f + 24f * (ms / OPENING_MS), c) { drawCircle(Brush.sweepGradient(bands + bands.first(), c), r, c) }
+            drawCircle(Brush.radialGradient(listOf(Color.White, Color.White.copy(alpha = 0.5f), Color.Transparent), c, r), r, c, blendMode = BlendMode.DstIn)
+        }
+        // Gold dust drifting upwards, twinkling.
+        Canvas(Modifier.fillMaxSize()) {
+            for (i in 0 until 46) {
+                val fx = ((i * 0.6180339f) % 1f)
+                val fy = ((i * 0.3819660f + 0.17f) % 1f)
+                val rise = (ms / OPENING_MS) * (40f + (i % 7) * 12f)
+                val x = fx * size.width
+                val y = ((fy * size.height - rise.dp.toPx()) % size.height + size.height) % size.height
+                val tw = 0.5f + 0.5f * sin(ms / 140f + i * 1.7f)
+                val a = glow * (0.10f + 0.32f * tw) * (1f - out)
+                drawCircle(if (i % 4 == 0) Color.White else gold, radius = (0.7f + (i % 3) * 0.55f).dp.toPx(), center = Offset(x, y), alpha = a)
+            }
+        }
+
         // Stage light: a red glow behind the mark, with a faint gold rim.
         Canvas(Modifier.fillMaxSize()) {
             val c = Offset(size.width / 2f, size.height / 2f - 40.dp.toPx())
@@ -104,7 +129,7 @@ fun OpeningFrame(ms: Float) {
             val s = 1f + 0.06f * out
             scaleX = s; scaleY = s
         }) {
-            Canvas(Modifier.size(208.dp)) {
+            Canvas(Modifier.size(236.dp)) {
                 val u = size.minDimension / 108f            // drawn on the same 108-unit grid as the app icon
                 val c = Offset(size.width / 2f, size.height / 2f)
                 fun p(x: Float, y: Float) = Offset(c.x + (x - 54f) * u, c.y + (y - 54f) * u)
@@ -121,6 +146,27 @@ fun OpeningFrame(ms: Float) {
                     }
                     // Shock ring
                     drawCircle(gold.copy(alpha = 0.55f * (1f - b)), radius = (30f + 26f * b) * u, center = p(54f, 51f), style = Stroke(width = 1.4f * u * (1f - b) + 0.3f))
+                }
+
+                // The vault: a deep red disc inside the ring, lit from above, with a fine inner rim.
+                val vc = p(54f, 50f)
+                drawCircle(
+                    Brush.radialGradient(listOf(Color(0xFF6A1424), Color(0xFF2A0A12), Color(0xFF12060A)), Offset(vc.x, vc.y - 10f * u), 34f * u),
+                    radius = 25.6f * u, center = vc, alpha = ring,
+                )
+                drawCircle(gold.copy(alpha = 0.28f * ring), radius = 23.4f * u, center = vc, style = Stroke(width = 0.5f * u))
+                // A soft glow round the ring.
+                rotate(-90f, vc) {
+                    for ((w, a) in listOf(9f to 0.07f, 5.5f to 0.14f)) drawArc(
+                        color = gold.copy(alpha = a * (0.6f + 0.4f * glow)), startAngle = 0f, sweepAngle = 360f * ring, useCenter = false,
+                        topLeft = p(27f, 23f), size = Size(54f * u, 54f * u), style = Stroke(width = w * u, cap = StrokeCap.Round),
+                    )
+                }
+                // A spark that rides the tip of the ring as it draws.
+                if (ring in 0.02f..0.995f) {
+                    val ang = (-90f + 360f * ring) * (Math.PI / 180f).toFloat()
+                    val tip = Offset(vc.x + cos(ang) * 27f * u, vc.y + sin(ang) * 27f * u)
+                    drawCircle(Brush.radialGradient(listOf(Color.White, gold.copy(alpha = 0.6f), Color.Transparent), tip, 7f * u), 7f * u, tip)
                 }
 
                 // The gold ring (vault door), drawn round as it appears.
@@ -145,6 +191,10 @@ fun OpeningFrame(ms: Float) {
                     moveTo(p(45f, 46.5f + fall).x, p(45f, 46.5f + fall).y); lineTo(p(54f, 55.5f + fall).x, p(54f, 55.5f + fall).y)
                     lineTo(p(63f, 46.5f + fall).x, p(63f, 46.5f + fall).y)
                 }
+                if (drop < 0.98f) drawLine(
+                    Brush.verticalGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.55f * (1f - drop) * arrowAlpha)), p(54f, 33f + fall - 22f).y, p(54f, 33f + fall).y),
+                    p(54f, 33f + fall - 22f), p(54f, 33f + fall), strokeWidth = 3.2f * u, cap = StrokeCap.Round,
+                )
                 drawPath(arrow, Color.White.copy(alpha = arrowAlpha), style = Stroke(width = 6.2f * u, cap = StrokeCap.Round, join = StrokeJoin.Round))
 
                 // The tray closes underneath: its sides rise from the middle outwards.
@@ -172,8 +222,9 @@ fun OpeningFrame(ms: Float) {
                 },
             ) {
                 Text(
-                    "Grab", color = Color.White, fontFamily = Manrope, fontWeight = FontWeight.ExtraBold,
-                    fontSize = 40.sp, letterSpacing = (-0.8f + 3f * (1f - title)).sp,
+                    "Grab", fontFamily = Manrope, fontWeight = FontWeight.ExtraBold,
+                    fontSize = 44.sp, letterSpacing = (-0.8f + 3f * (1f - title)).sp,
+                    style = TextStyle(brush = Brush.verticalGradient(listOf(Color.White, Color(0xFFE9DDD3)))),
                 )
                 Spacer(Modifier.width(10.dp))
                 // The gold badge, with a band of light passing across it.

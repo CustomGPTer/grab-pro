@@ -158,7 +158,7 @@ object EditWork {
             }
             val infos = sources.mapIndexed { i, s -> Ff.probe(ctx, s) ?: throw IllegalStateException("${job.inputs[i].name} isn't a video or sound file Grab Pro can read.") }
             val first = job.inputs.first()
-            val outName = Recipes.outName(job.op, infos.first(), first.name)
+            val outName = Recipes.outName(job.op, infos.first(), first.name, infos.any { it.hasVideo })
             val out = File(dir, "out." + outName.substringAfterLast('.'))
             // Room for the result: about the size of what goes in, plus a margin.
             val need = job.inputs.sumOf { sizeOf(ctx, it, vaultItems) } + 200L * 1024 * 1024

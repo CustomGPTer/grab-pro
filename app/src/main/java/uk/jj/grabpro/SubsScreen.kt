@@ -260,7 +260,7 @@ private fun AddSubDialog(onClose: () -> Unit, message: (String) -> Unit) {
                     try {
                         when (val found = Yt.lookup(ctx, Source(Subs.feedUrl(link)), Subs.LOOK)) {
                             is Lookup.Playlist -> {
-                                val s = Subs.add(ctx, link, found, Yt.batchChoices[quality], private)
+                                val s = Subs.add(ctx, link, found, Yt.batchChoices[quality], private, fromFeed = true)
                                 message("Following ${s.title}. New videos will download by themselves.")
                                 onClose()
                             }

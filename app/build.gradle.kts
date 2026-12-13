@@ -22,8 +22,8 @@ android {
         applicationId = "uk.jj.grabpro"
         minSdk = 29            // Android 10
         targetSdk = 36         // Android 16
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
         // Phones and tablets from the last decade are all arm64. Add "armeabi-v7a" for old 32-bit devices.
         ndk { abiFilters += listOf("arm64-v8a") }
     }

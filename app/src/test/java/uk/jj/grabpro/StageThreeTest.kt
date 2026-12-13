@@ -60,7 +60,7 @@ class StageThreeTest {
 
     private fun edit(op: Op, vararg inputs: File): Pair<File, MediaInfo> {
         val infos = inputs.map { probe(it) }
-        val out = File(dir, "out-${System.nanoTime()}." + Recipes.outExt(op, infos[0], inputs[0].name))
+        val out = File(dir, "out-${System.nanoTime()}." + Recipes.outExt(op, infos[0], inputs[0].name, infos.any { it.hasVideo }))
         run(*(listOf(ffmpeg!!, "-hide_banner", "-nostdin", "-y", "-loglevel", "error") + Recipes.args(op, inputs.map { it.path }, infos, out.path)).toTypedArray())
         assertTrue(out.length() > 0)
         return out to probe(out)
@@ -88,6 +88,13 @@ class StageThreeTest {
         assertEquals("item:Clip|42", Subs.key(Entry("", "Clip", 42, 3)))
         // Everything listed now counts as seen afterwards, newest first.
         assertEquals(listOf("https://x/3", "https://x/1", "https://x/2"), Subs.merged(seen, now))
+    }
+
+    @Test fun aChannelReadFromItsHomePageDownloadsNothingOnItsFirstCheck() {
+        val s = Sub("id2", "https://www.youtube.com/@Maker", "Maker", primed = false)
+        assertFalse(Sub.fromJson(JSONObject(s.toJson().toString())).primed)
+        // Older saved subscriptions (no "primed" field) count as primed.
+        assertTrue(Sub.fromJson(JSONObject(s.toJson().toString()).apply { remove("primed") }).primed)
     }
 
     @Test fun subscriptionsSurviveBeingSaved() {
@@ -210,6 +217,9 @@ class StageThreeTest {
         assertEquals(1280, j.width); assertEquals(720, j.height)
         assertTrue(j.hasAudio)
         assertTrue("joined length ${j.durationMs}", j.durationMs in 17_500..18_600)    // 6 + 4 + 3 + 5
+        // Sound first, then a video: the result is still a video.
+        val (vOut, mixed) = edit(Op.Merge, song, portrait)
+        assertEquals("mp4", vOut.extension); assertTrue(mixed.hasVideo); assertEquals(360, mixed.width)
         val (aOut, sound) = edit(Op.Merge, song, song)
         assertEquals("m4a", aOut.extension); assertFalse(sound.hasVideo)
         assertTrue(sound.durationMs in 9_800..10_300)

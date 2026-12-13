@@ -42,16 +42,16 @@ object Recipes {
     private fun base(name: String) = name.substringBeforeLast('.').ifBlank { name }
 
     /** The extension of what an edit writes. */
-    fun outExt(op: Op, first: MediaInfo, inputName: String): String = when (op) {
+    fun outExt(op: Op, first: MediaInfo, inputName: String, anyVideo: Boolean = first.hasVideo): String = when (op) {
         is Op.Trim -> if (first.hasVideo && op.exact) "mp4" else ext(inputName).ifBlank { if (first.hasVideo) "mp4" else "m4a" }
         is Op.Convert -> op.format.ext
         is Op.Compress -> if (first.hasVideo) "mp4" else "m4a"
         is Op.Gif -> "gif"
-        Op.Merge -> if (first.hasVideo) "mp4" else "m4a"
+        Op.Merge -> if (anyVideo) "mp4" else "m4a"
     }
 
     /** "Holiday.mp4" trimmed -> "Holiday (trimmed).mp4". */
-    fun outName(op: Op, first: MediaInfo, inputName: String): String {
+    fun outName(op: Op, first: MediaInfo, inputName: String, anyVideo: Boolean = first.hasVideo): String {
         val tag = when (op) {
             is Op.Trim -> "trimmed"
             is Op.Convert -> "converted"
@@ -60,7 +60,7 @@ object Recipes {
             Op.Merge -> "joined"
         }
         val b = base(inputName).take(100)
-        return (if (tag == null) b else "$b ($tag)") + "." + outExt(op, first, inputName)
+        return (if (tag == null) b else "$b ($tag)") + "." + outExt(op, first, inputName, anyVideo)
     }
 
     /** How long the result will be, for the progress bar. */

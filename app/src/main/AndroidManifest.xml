@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- To tell Wi-Fi from mobile data (Wi-Fi only), notice a VPN, and see whether Private DNS is on. -->
@@ -86,6 +87,7 @@
         <service
             android:name=".DownloadJob"
             android:exported="false"
+            tools:targetApi="34"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <!-- Fires when a download set for later, or the download window, is due. -->

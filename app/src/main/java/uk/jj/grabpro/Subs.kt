@@ -38,11 +38,13 @@ data class Sub(
     val seen: List<String> = emptyList(),
     val error: String? = null,
     val paused: Boolean = false,
+    /** False until the first check has noted what is already there (when the list was read from another page). */
+    val primed: Boolean = true,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id); put("url", url); put("title", title); put("res", res); putOpt("audio", audio)
         put("private", private); put("added", added); put("lastCheck", lastCheck); put("lastNew", lastNew)
-        put("got", got); put("seen", JSONArray(seen)); putOpt("error", error); put("paused", paused)
+        put("got", got); put("seen", JSONArray(seen)); putOpt("error", error); put("paused", paused); put("primed", primed)
     }
 
     /** What is saved, in words: "Best quality", "720p", "MP3 sound". */
@@ -63,6 +65,7 @@ data class Sub(
                 seen = if (seen == null) emptyList() else (0 until seen.length()).map { seen.optString(it) },
                 error = if (o.isNull("error")) null else o.optString("error").ifBlank { null },
                 paused = o.optBoolean("paused"),
+                primed = o.optBoolean("primed", true),
             )
         }
     }
@@ -148,12 +151,17 @@ object Subs {
 
     fun has(url: String): Boolean = list.value.any { it.url == url || feedUrl(it.url) == feedUrl(url) }
 
-    /** Follows [info] (already looked up at [url]). Everything in it now counts as seen: only new videos download. */
-    fun add(ctx: Context, url: String, info: Lookup.Playlist, choice: Choice, private: Boolean): Sub {
+    /**
+     * Follows [info]. Everything in it now counts as seen: only new videos download. [fromFeed] says [info] was
+     * read from [feedUrl] of [url]; when it wasn't (a channel's home page lists its tabs, not its videos), the
+     * first check only notes what is there and downloads nothing.
+     */
+    fun add(ctx: Context, url: String, info: Lookup.Playlist, choice: Choice, private: Boolean, fromFeed: Boolean = feedUrl(url) == url): Sub {
         val sub = Sub(
             id = UUID.randomUUID().toString(), url = url, title = info.title.ifBlank { hostOf(url) ?: "Subscription" },
             res = choice.res, audio = choice.audioFormat, private = private,
             seen = info.entries.map { key(it) }.distinct().take(MAX_SEEN), lastCheck = System.currentTimeMillis(),
+            primed = fromFeed,
         )
         change { it + sub }
         schedule(ctx)
@@ -231,8 +239,12 @@ object Subs {
             is Lookup.Playlist -> found.entries
             is Lookup.Video -> listOf(Entry(found.url ?: feed, found.title, 0, found.item))
         }
-        val fresh = fresh(sub.seen, entries)
         val now = System.currentTimeMillis()
+        if (!sub.primed) {
+            update(sub.id) { copy(seen = merged(seen, entries), lastCheck = now, error = null, primed = true) }
+            return 0
+        }
+        val fresh = fresh(sub.seen, entries)
         val site = baseDomain(hostOf(sub.url)).ifBlank { null }
         if (fresh.isNotEmpty()) {
             DownloadStore.add(fresh.reversed().map { e ->

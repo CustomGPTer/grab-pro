@@ -79,6 +79,7 @@ object Downloads {
         }
     }
 
+    @androidx.annotation.RequiresApi(34)
     private fun scheduleJob(c: Context): Boolean = try {
         val js = c.getSystemService(JobScheduler::class.java)
         // Re-made each time, so a changed Wi-Fi-only setting takes effect at once.
