@@ -1,0 +1,42 @@
+# Rebuilds Grab Pro's advert and tracker blocking lists once a day from EasyList, EasyPrivacy and the
+# StevenBlack hosts list, and publishes them on the filters branch, where the app fetches them.
+# A list that comes out much smaller than expected is not published, so a bad source never breaks blocking.
+name: Blocking lists
+on:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Fetch the sources
+        run: |
+          mkdir -p in out
+          curl -fsSL --retry 3 https://easylist.to/easylist/easylist.txt -o in/easylist.txt
+          curl -fsSL --retry 3 https://easylist.to/easylist/easyprivacy.txt -o in/easyprivacy.txt
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts -o in/hosts.txt
+      - name: Build the lists
+        run: |
+          python3 tools/build_filters.py in/easylist.txt in/easyprivacy.txt in/hosts.txt out
+          hosts=$(head -1 out/hosts.txt | awk '{print $3}'); cos=$(head -1 out/cosmetic.txt | awk '{print $3}')
+          echo "hosts $hosts, cosmetic $cos"
+          if [ "$hosts" -lt 60000 ] || [ "$cos" -lt 5000 ]; then echo "Lists look too small; not publishing"; exit 1; fi
+          for f in hosts allow cosmetic; do gzip -9 -n -c out/$f.txt > out/$f.txt.gz; done
+          date -u +%Y%m%d%H%M > out/version.txt
+      - name: Publish to the filters branch
+        run: |
+          cd out
+          git init -q -b filters
+          git config user.name "Jonathan Jackson"
+          git config user.email "215191807+CustomGPTer@users.noreply.github.com"
+          git add version.txt hosts.txt.gz allow.txt.gz cosmetic.txt.gz
+          git commit -qm "Blocking lists $(cat version.txt)"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" filters
+        env:
+          GH_TOKEN: ${{ github.token }}
