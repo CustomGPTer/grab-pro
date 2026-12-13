@@ -159,7 +159,9 @@ fun DownloadSheet(
     /** One video: warn first if the same thing was downloaded before. */
     fun queueOne(url: String, title: String, item: Int, src: Source, choice: Choice) {
         val go = { queue(listOf(Triple(url, title, item)), src, choice) }
-        val before = if (Prefs.duplicateWarn.value) DownloadStore.previous(url, item, choice.res, choice.audioFormat) else null
+        // Only warn about a copy that is still on the phone.
+        val before = if (Prefs.duplicateWarn.value) DownloadStore.previous(url, item, choice.res, choice.audioFormat)
+            ?.takeIf { p -> p.outputUri == null || stillThere(ctx, p.outputUri) } else null
         if (before != null) duplicateOf = before to go else go()
     }
 

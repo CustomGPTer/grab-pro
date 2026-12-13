@@ -87,7 +87,7 @@ internal fun queryGallery(ctx: Context, shelf: Int): List<MediaFile> {
     fun query(collection: Uri, path: String, isAudio: Boolean) {
         val columns = arrayOf(
             MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE,
-            MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.MIME_TYPE,
+            MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.DATA,
         )
         try {
             ctx.contentResolver.query(
@@ -95,6 +95,8 @@ internal fun queryGallery(ctx: Context, shelf: Int): List<MediaFile> {
                 "${MediaStore.MediaColumns.DATE_ADDED} DESC",
             )?.use { c ->
                 while (c.moveToNext()) {
+                    // Deleted outside Grab Pro but not yet dropped by the media store: leave it out.
+                    if (!pathStillThere(c.getString(5))) continue
                     out += MediaFile(
                         uri = ContentUris.withAppendedId(collection, c.getLong(0)),
                         name = c.getString(1) ?: "",
@@ -159,7 +161,9 @@ fun FilesScreen(padding: PaddingValues, message: (String) -> Unit, startShelf: I
     val inCollections = shelf == S_COLLECTIONS
     val current = collections.firstOrNull { it.id == openCollection }
 
-    LaunchedEffect(doneCount, refresh, shelf) {
+    // Reloads when Grab Pro comes back to the front or a file changes elsewhere (deleted in Gallery, say).
+    val changes = rememberMediaTick()
+    LaunchedEffect(doneCount, refresh, shelf, changes) {
         all = when {
             showVault -> emptyList()
             showPrivate -> withContext(Dispatchers.IO) { queryPrivate(ctx) }

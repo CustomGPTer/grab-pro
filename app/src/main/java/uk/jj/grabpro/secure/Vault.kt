@@ -388,6 +388,9 @@ object Vault {
 
     private fun bodyAad(id: String, block: Long, n: Int) = "$id/body/$block/$n"
 
+    /** Is file [id] still in the vault? Needs no key, so it works while locked. */
+    fun exists(ctx: Context, id: String): Boolean = File(root(ctx), "$id.data").isFile
+
     fun list(ctx: Context): List<Item> {
         val k = Keyring.key()
         try {

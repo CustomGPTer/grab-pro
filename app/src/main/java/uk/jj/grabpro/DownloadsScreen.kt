@@ -25,6 +25,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +80,15 @@ fun DownloadsScreen(padding: PaddingValues, onPaste: (String) -> Unit, onOpenSet
             else -> true
         }
     }.sortedWith(compareBy<Task> { !it.open }.thenByDescending { it.created })
+
+    // Finished downloads whose file was since deleted outside Grab Pro (in Gallery, say), rechecked whenever
+    // Grab Pro comes back to the front or the phone's files change.
+    val changes = rememberMediaTick()
+    val finished = tasks.filter { it.status == Status.DONE && it.outputUri != null }.map { it.id to it.outputUri!! }
+    var missing by remember { mutableStateOf(emptySet<String>()) }
+    LaunchedEffect(finished, changes) {
+        missing = withContext(Dispatchers.IO) { finished.filterNot { (_, ref) -> stillThere(ctx, ref) }.map { it.first }.toSet() }
+    }
 
     LazyColumn(
         Modifier.fillMaxSize().padding(padding),
@@ -160,7 +172,7 @@ fun DownloadsScreen(padding: PaddingValues, onPaste: (String) -> Unit, onOpenSet
             Text("Nothing here.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(20.dp))
         }
 
-        items(shown, key = { it.id }) { TaskCard(it, ctx, blocked) }
+        items(shown, key = { it.id }) { TaskCard(it, ctx, blocked, missing = it.id in missing) }
     }
 
     if (showSubs) SubsScreen(onClose = { showSubs = false }, message = message)
@@ -168,7 +180,7 @@ fun DownloadsScreen(padding: PaddingValues, onPaste: (String) -> Unit, onOpenSet
 }
 
 @Composable
-private fun TaskCard(task: Task, ctx: Context, blocked: String?) {
+private fun TaskCard(task: Task, ctx: Context, blocked: String?, missing: Boolean = false) {
     val c = MaterialTheme.colorScheme
     val pro = LocalPro.current
     val failed = task.status == Status.FAILED
@@ -182,7 +194,7 @@ private fun TaskCard(task: Task, ctx: Context, blocked: String?) {
         else -> R.drawable.ic_movie
     }
     val tint = when (task.status) {
-        Status.DONE -> pro.success
+        Status.DONE -> if (missing) c.onSurfaceVariant else pro.success
         Status.FAILED, Status.CANCELLED -> c.error
         Status.PAUSED -> c.onSurfaceVariant
         else -> c.primary
@@ -194,7 +206,7 @@ private fun TaskCard(task: Task, ctx: Context, blocked: String?) {
             Column(Modifier.weight(1f)) {
                 Text(task.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
-                    statusLine(task, blocked),
+                    if (missing) "Deleted from this phone" else statusLine(task, blocked),
                     style = MaterialTheme.typography.bodySmall,
                     color = if (failed) c.error else c.onSurfaceVariant,
                     maxLines = 4, overflow = TextOverflow.Ellipsis,
@@ -212,6 +224,10 @@ private fun TaskCard(task: Task, ctx: Context, blocked: String?) {
                     task.status == Status.PAUSED -> {
                         RoundIcon(R.drawable.ic_play, "Resume", small, tint = Color.White, background = c.primary) { Downloads.resume(ctx, task.id) }
                         RoundIcon(R.drawable.ic_close, "Cancel", small) { Downloads.cancel(ctx, task.id) }
+                    }
+                    task.status == Status.DONE && missing -> {
+                        // The file was deleted outside Grab Pro: only tidying the list makes sense now.
+                        RoundIcon(R.drawable.ic_close, "Remove from list", small) { DownloadStore.remove(task.id) }
                     }
                     task.status == Status.DONE && task.outputUri?.startsWith("vault:") == true -> {
                         // Sealed into the vault: plays from the vault, decrypted as it goes.
