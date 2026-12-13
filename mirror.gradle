@@ -1,0 +1,9 @@
+// Build-machine only: put Google's mirror of Maven Central first (the main host rate-limits this machine).
+def first = { repos ->
+    def r = repos.maven { name = "GcsMavenMirror"; url = "https://maven-central.storage-download.googleapis.com/maven2/" }
+    repos.remove(r); repos.add(0, r)
+}
+settingsEvaluated { settings ->
+    first(settings.pluginManagement.repositories)
+    first(settings.dependencyResolutionManagement.repositories)
+}

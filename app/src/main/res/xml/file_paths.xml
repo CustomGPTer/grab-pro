@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Private files, shared one at a time with an app the user picks to open them. -->
+    <files-path name="private" path="private/" />
+</paths>

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:enabled="true" android:icon="@drawable/sc_paste" android:shortcutId="paste"
+        android:shortcutShortLabel="@string/sc_paste" android:shortcutLongLabel="@string/sc_paste_long">
+        <intent android:action="uk.jj.grabpro.PASTE" android:targetClass="uk.jj.grabpro.MainActivity" android:targetPackage="uk.jj.grabpro" />
+    </shortcut>
+    <shortcut android:enabled="true" android:icon="@drawable/sc_private" android:shortcutId="private"
+        android:shortcutShortLabel="@string/sc_private" android:shortcutLongLabel="@string/sc_private">
+        <intent android:action="uk.jj.grabpro.PRIVATE_TAB" android:targetClass="uk.jj.grabpro.MainActivity" android:targetPackage="uk.jj.grabpro" />
+    </shortcut>
+    <shortcut android:enabled="true" android:icon="@drawable/sc_downloads" android:shortcutId="downloads"
+        android:shortcutShortLabel="@string/sc_downloads" android:shortcutLongLabel="@string/sc_downloads">
+        <intent android:action="android.intent.action.VIEW" android:targetClass="uk.jj.grabpro.MainActivity" android:targetPackage="uk.jj.grabpro">
+            <extra android:name="tab" android:value="downloads" />
+        </intent>
+    </shortcut>
+    <shortcut android:enabled="true" android:icon="@drawable/sc_files" android:shortcutId="files"
+        android:shortcutShortLabel="@string/sc_files" android:shortcutLongLabel="@string/sc_files">
+        <intent android:action="android.intent.action.VIEW" android:targetClass="uk.jj.grabpro.MainActivity" android:targetPackage="uk.jj.grabpro">
+            <extra android:name="tab" android:value="files" />
+        </intent>
+    </shortcut>
+</shortcuts>

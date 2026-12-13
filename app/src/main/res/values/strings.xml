@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">Grab Pro</string>
+    <string name="share_label">Download with Grab Pro</string>
+    <string name="process_text_label">Grab Pro</string>
+    <string name="widget_paste_desc">Download the link you copied, in one tap</string>
+    <string name="widget_progress_desc">What Grab Pro is downloading, and how far it has got</string>
+    <string name="sc_paste">Paste link</string>
+    <string name="sc_paste_long">Download a copied link</string>
+    <string name="sc_private">Private tab</string>
+    <string name="sc_downloads">Downloads</string>
+    <string name="sc_files">Files</string>
+    <string name="tile_label">Grab link</string>
+</resources>

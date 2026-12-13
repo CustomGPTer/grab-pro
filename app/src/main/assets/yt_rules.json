@@ -1,0 +1,33 @@
+{
+  "v": 1,
+  "rev": 1,
+  "prune": true,
+  "keys": ["adPlacements", "playerAds", "adSlots"],
+  "holders": ["playerResponse"],
+  "paths": ["endpoint.watchEndpoint.unserializedPrefetchData.playerResponse"],
+  "globals": ["ytInitialPlayerResponse", "playerResponse"],
+  "drop": [
+    { "list": "entries", "when": "command.reelWatchEndpoint.adClientParams.isAd" },
+    { "list": "reelWatchSequenceResponse.entries", "when": "command.reelWatchEndpoint.adClientParams.isAd" }
+  ],
+  "timers": [
+    { "ms": 17000, "match": "[native code]", "to": 17 }
+  ],
+  "adClass": ["ad-showing", "ad-interrupting"],
+  "skip": [
+    ".ytp-skip-ad-button",
+    ".ytp-ad-skip-button-modern",
+    ".ytp-ad-skip-button",
+    ".ytp-ad-skip-button-container button",
+    ".ytp-ad-overlay-close-button"
+  ],
+  "hide": [
+    "ytm-promoted-video-renderer",
+    "ytm-promoted-sparkles-web-renderer",
+    "ytm-statement-banner-renderer",
+    "ytm-companion-slot",
+    "ad-slot-renderer",
+    "ytm-ad-slot-renderer"
+  ],
+  "giveUpMs": 8000
+}

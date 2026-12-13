@@ -1,0 +1,10 @@
+<resources>
+    <!-- Light by day, dark by night (values-night). The browser's pages follow the same choice. -->
+    <style name="Theme.GrabPro" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/splash_background_light</item>
+    </style>
+
+    <style name="Theme.GrabPro.Player" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+</resources>
