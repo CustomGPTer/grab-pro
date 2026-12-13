@@ -1,5 +1,7 @@
 # Publishes a release whenever a new app file is pushed to the dist branch.
-# VERSION holds the version number, NOTES.md the release notes, GrabPro.apk the app.
+# VERSION holds the version number and NOTES.md the release notes. GitHub refuses files over 100 MB in a
+# branch, so the app file is kept as GrabPro.apk.part0, .part1 ... and joined here, then checked against
+# SHA256SUMS before it is published.
 name: Release
 on:
   push:
@@ -18,6 +20,8 @@ jobs:
         run: |
           v="$(tr -d ' \n\r' < VERSION)"
           if gh release view "v$v" >/dev/null 2>&1; then echo "v$v is already released"; exit 0; fi
+          cat $(ls GrabPro.apk.part* | sort -V) > GrabPro.apk
+          sha256sum -c SHA256SUMS
           gh release create "v$v" GrabPro.apk --target main --title "Grab Pro $v" --notes-file NOTES.md
         env:
           GH_TOKEN: ${{ github.token }}
