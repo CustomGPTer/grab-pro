@@ -10,11 +10,44 @@
 
 ## About Grab Pro
 
-Grab Pro saves videos, music, pictures and any other file from the pages you visit. Open the page in its ad-blocking browser, tap the red Download button and pick a quality. Press and hold the button to see everything on the page at once. Share a link to Grab Pro from any app, or use its Quick Settings tile and home-screen widgets.
+Everything in Grab, plus faster downloads, everything on a page in one list, any file, signed-in downloads, subscriptions that download new videos by themselves, an editor, a library with collections, and an app lock with an encrypted vault and a player for every format.
 
-Downloads are fast (several parts at once), follow your rules (Wi-Fi only, charging only, a time window, a speed limit) and can be signed-in downloads for sites you log in to. Follow a channel or playlist and its new videos download by themselves. Trim, convert, compress, make GIFs and join clips on the phone. Lock Grab Pro with a PIN, password or fingerprint and keep anything in an encrypted vault, played by a secure built-in player that never writes it out.
+### Downloading
 
-> **Please read before you download:** Some uses of Grab Pro can break the law. [What the law says](https://torusapps.com/law/#grab-pro).
+- **Faster downloads:** Each file is fetched in several parts at once. Auto, Maximum or Off.
+- **Found on this page:** Every video, picture and file on a page in one list, to grab several at once.
+- **Any file:** Not just videos: zips, PDFs, pictures and any other file, with resume after a dropped connection.
+- **Signed-in downloads:** Videos behind a sign-in download too, using your login from Grab Pro's own browser. It never leaves the phone.
+- **Your rules:** Wi-Fi only, charging only, a time window, a speed limit and a space check, with retries that wait longer each time.
+- **Names and folders:** Name files by title, site or date, sort them into a folder per site, or pick your own folder. A warning before downloading the same thing twice.
+- **Sponsor skipping:** Optional. Cuts the paid-promotion parts out of videos after downloading, using times the SponsorBlock community marks.
+
+### Subscriptions
+
+- **Follow and forget:** Follow a channel or playlist and its new videos download by themselves, at the quality you pick.
+- **Kind to your phone:** Checks every 3, 6, 12 or 24 hours, on Wi-Fi while charging unless you change it. Nothing runs until you add one.
+
+### Editor and library
+
+- **Trim:** Instant, with no loss of quality, or an exact cut on the very frame.
+- **Convert and compress:** To MP4, MP3, M4A, Opus or WAV, and smaller files at 1080p, 720p or 480p.
+- **GIFs and joining:** Turn a part of a video into a GIF, or join clips of any shape into one video.
+- **A proper library:** Search, sort, collections, continue watching and cover art, with every edit saved beside the original.
+
+### Privacy and security
+
+- **App lock:** Optional. A PIN, a password or your fingerprint, checked with Argon2id and tied to your phone's security chip. Wrong tries wait longer each time, with an optional erase after 10.
+- **Encrypted vault:** Seal any file into the vault, or have downloads sealed by themselves. Vault files play, show and even edit inside Grab Pro without ever being written out unencrypted.
+- **A player for every format:** Two players built in, with picture-in-picture, gestures, A-B repeat and subtitle styling.
+- **Strict privacy:** HTTPS only, other sites' cookies blocked and a fingerprint guard on every site, with a shield to relax one site. Advert and tracker lists are updated every day.
+- **VPN warning:** A polite notice when no VPN is on, with an option to pause downloads if your VPN drops.
+- **Encrypted backup:** Your settings, shortcuts, history, subscriptions and collections in one file locked with a password.
+
+### Quick ways in
+
+- **Share to Grab Pro:** Share a link or a file from any app and Grab Pro is in the list.
+- **Tile, widgets and shortcuts:** A Quick Settings tile, a one-tap grab widget, a live progress widget and launcher shortcuts.
+- **Phones, tablets and foldables:** On a big screen the browser and your downloads sit side by side.
 
 ## Download the Grab Pro APK
 
