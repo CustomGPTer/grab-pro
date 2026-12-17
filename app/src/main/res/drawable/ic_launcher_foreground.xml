@@ -1,35 +1,16 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <!-- Gold ring -->
-    <path android:fillColor="#00000000" android:strokeWidth="2.6"
-        android:pathData="M54,23 A27,27 0 1,1 53.99,23 Z">
-        <aapt:attr name="android:strokeColor">
-            <gradient android:type="linear" android:startX="30" android:startY="24" android:endX="80" android:endY="78">
-                <item android:offset="0" android:color="#FFF7DB8A"/>
-                <item android:offset="0.5" android:color="#FFE8B85A"/>
-                <item android:offset="1" android:color="#FFB07A1E"/>
-            </gradient>
-        </aapt:attr>
-    </path>
-    <!-- Grab's download arrow and tray -->
-    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="6.2"
-        android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:pathData="M54,33 L54,55 M45,46.5 L54,55.5 L63,46.5"/>
-    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="6.2"
-        android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:pathData="M41,58.5 L41,62 Q41,65 44,65 L64,65 Q67,65 67,62 L67,58.5"/>
-    <!-- PRO badge on the ring -->
-    <path android:pathData="M47,71.5 L61,71.5 A5.5,5.5 0 0,1 61,82.5 L47,82.5 A5.5,5.5 0 0,1 47,71.5 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient android:type="linear" android:startX="41" android:startY="71" android:endX="67" android:endY="83">
-                <item android:offset="0" android:color="#FFF7DB8A"/>
-                <item android:offset="0.55" android:color="#FFE8B85A"/>
-                <item android:offset="1" android:color="#FFC4902C"/>
-            </gradient>
-        </aapt:attr>
-    </path>
-    <path android:fillColor="#00000000" android:strokeColor="#FF2A1600" android:strokeWidth="1.5"
-        android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:pathData="M46.2,80 L46.2,74 L48.6,74 Q50.5,74 50.5,75.8 Q50.5,77.6 48.6,77.6 L46.2,77.6 M52.4,80 L52.4,74 L54.8,74 Q56.7,74 56.7,75.8 Q56.7,77.6 54.8,77.6 L52.4,77.6 M54.9,77.6 L56.9,80 M58.6,77 A2.1,3 0 1,0 62.8,77 A2.1,3 0 1,0 58.6,77 Z"/>
+    <!-- Grab's download arrow and tray in gold, a little smaller to make room for the PRO tag -->
+    <group android:pivotX="54" android:pivotY="49" android:scaleX="0.88" android:scaleY="0.88" android:translateY="-4">
+        <path android:fillColor="#00000000" android:strokeColor="#FFF6CB52" android:strokeWidth="6.2"
+            android:strokeLineCap="round" android:strokeLineJoin="round"
+            android:pathData="M54,33 L54,55 M45,46.5 L54,55.5 L63,46.5"/>
+        <path android:fillColor="#00000000" android:strokeColor="#FFDDAE36" android:strokeWidth="6.2"
+            android:strokeLineCap="round" android:strokeLineJoin="round"
+            android:pathData="M41,58.5 L41,62 Q41,65 44,65 L64,65 Q67,65 67,62 L67,58.5"/>
+    </group>
+    <!-- PRO tag -->
+    <path android:fillColor="#FFF6CB52" android:pathData="M44,72 H64 A5,5 0 0 1 64,82 H44 A5,5 0 0 1 44,72 Z"/>
+    <path android:strokeColor="#FF141416" android:strokeWidth="1.25" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M45.6,80 V74 H47.9 A1.6,1.6 0 0 1 47.9,77.2 H45.6 M51.6,80 V74 H53.9 A1.6,1.6 0 0 1 53.9,77.2 H51.6 M53.6,77.2 L55.4,80 M60.2,74 A2.1,3 0 1 1 60.19,74 Z"/>
 </vector>
