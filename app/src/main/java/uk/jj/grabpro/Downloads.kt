@@ -169,7 +169,54 @@ object Downloads {
         return false
     }
 
+    /**
+     * One YouTube video goes to the YouTube engine (NewPipe) first. Returns true when it finished or was stopped;
+     * false (with [npFailure] set) to hand the task to yt-dlp. Sponsor cutting is yt-dlp's, so those go straight there.
+     */
+    private fun runYouTube(task: Task, tmp: File, npFailure: Array<EngineException?>): Boolean {
+        if (!Np.handles(task.url) || task.playlistItem > 0 || Yt.sponsorCut(task.url) != null) return false
+        try {
+            val file = Np.download(app, task, tmp, stopped = { stateOf(task.id) != Status.RUNNING }) { phase, done, total, speed ->
+                val now = System.currentTimeMillis()
+                if (phase == "Downloading" && now - (lastTick[task.id] ?: 0L) < 400) return@download
+                lastTick[task.id] = now
+                DownloadStore.update(task.id) {
+                    if (status != Status.RUNNING) this
+                    else if (phase == "Downloading") copy(
+                        phase = phase, doneBytes = done, totalBytes = if (total > 0) total else totalBytes, speed = speed,
+                        progress = if (total > 0) done * 100f / total else -1f,
+                        eta = if (total > 0 && speed > 0) (total - done) / speed else -1,
+                    )
+                    else copy(phase = phase, speed = 0, eta = -1, progress = if (total > 0) done * 100f / total else -1f)
+                }
+                notifyThrottled()
+            }
+            if (gone(task.id)) { tmp.deleteRecursively(); return true }
+            DownloadStore.update(task.id) { copy(phase = "Saving", progress = 100f, speed = 0) }
+            val base = if (task.fixedName != null) file.nameWithoutExtension
+            else Library.templateName(task.title, task.site, Prefs.nameTemplate.value)
+            finish(task, file, "$base.${file.extension}", task.audioFormat != null)
+            tmp.deleteRecursively()
+            return true
+        } catch (_: FileFetcher.Stopped) {
+            if (gone(task.id)) tmp.deleteRecursively()
+            return true
+        } catch (e: Exception) {
+            if (gone(task.id)) { tmp.deleteRecursively(); return true }
+            if (stateOf(task.id) != Status.RUNNING) return true
+            Log.w(App.TAG, "YouTube engine failed, trying yt-dlp: ${e.message}")
+            npFailure[0] = Np.failure(e)
+            // Its part-files are no use to yt-dlp: free the space before the backup starts.
+            tmp.listFiles()?.filter { it.isDirectory && it.name.startsWith("np-") }?.forEach { it.deleteRecursively() }
+            tmp.listFiles()?.filter { it.isFile }?.forEach { it.delete() }
+            DownloadStore.update(task.id) { copy(phase = "Trying the backup engine", progress = -1f, speed = 0) }
+            return false
+        }
+    }
+
     private fun runMedia(task: Task, tmp: File) {
+        val npFailure = arrayOfNulls<EngineException>(1)
+        if (runYouTube(task, tmp, npFailure)) return
         var withCookies = task.cookies
         var plain = task.plain
         while (true) {
@@ -215,10 +262,15 @@ object Downloads {
                     DownloadStore.update(task.id) { copy(phase = "Retrying with your login", progress = -1f) }
                     continue
                 }
-                val failure = when (e) {
+                var failure = when (e) {
                     is EngineException -> e
                     is YoutubeDLException -> Yt.failure(app, e.message)
                     else -> EngineException(e.message ?: e.toString(), e.stackTraceToString().take(4000))
+                }
+                // Both engines' reasons go in the copied error; YouTube's bot check (a VPN, nearly always) is named first.
+                npFailure[0]?.let { np ->
+                    val log = "YouTube engine: ${np.message}\n${np.log}\n\nBackup engine: ${failure.message}\n${failure.log}"
+                    failure = if (np.botCheck || failure.botCheck) EngineException(Yt.botMessage(), log, true) else EngineException(failure.message ?: "Failed", log)
                 }
                 fail(task, failure.message ?: "Failed", failure.log, withCookies)
                 return

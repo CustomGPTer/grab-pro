@@ -10,6 +10,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // NewPipe Extractor (the YouTube engine) is published on JitPack only.
+        maven { url = uri("https://jitpack.io") }
     }
 }
 rootProject.name = "GrabPro"

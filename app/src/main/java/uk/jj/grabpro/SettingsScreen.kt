@@ -261,6 +261,15 @@ fun SettingsScreen(padding: PaddingValues, onClearBrowserData: () -> Unit, onThe
         } }
 
         item { Group("Download engine") {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconTile(R.drawable.ic_movie, MaterialTheme.colorScheme.primary, size = 36.dp, iconSize = 19.dp)
+                Spacer(Modifier.width(14.dp))
+                Label(
+                    "YouTube: NewPipe Extractor ${Np.VERSION}",
+                    "Reads YouTube videos first. If it can't, yt-dlp below takes over by itself. Updated with each Grab Pro release.",
+                    Modifier.weight(1f),
+                )
+            }
             val checked = Prefs.lastEngineCheck
             Action(
                 R.drawable.ic_code, "yt-dlp $engineVersion",

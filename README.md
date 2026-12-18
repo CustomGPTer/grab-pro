@@ -17,7 +17,9 @@ This is the app's source code, published under the GNU General Public License ve
 
 - Kotlin and Jetpack Compose, minimum Android 10 (API 29), target Android 16 (API 36), 64-bit ARM.
 - Download engine: yt-dlp with FFmpeg and aria2c, through
-  [youtubedl-android](https://github.com/yausername/youtubedl-android) (GPL-3.0).
+  [youtubedl-android](https://github.com/yausername/youtubedl-android) (GPL-3.0), and
+  [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor) (GPL-3.0), which is tried first for
+  the video sites it knows, with yt-dlp as the backup.
 - Player: AndroidX Media3 (Apache-2.0) with the Jellyfin FFmpeg decoder, and libVLC for every other format.
 - Blocking lists: built from EasyList and EasyPrivacy (GPL-3.0 / CC BY-SA 3.0) and the
   StevenBlack hosts list (MIT).

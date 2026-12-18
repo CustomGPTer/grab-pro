@@ -58,7 +58,8 @@ data class Source(
 )
 
 /** A failure from the download engine: [message] is short and readable, [log] is the full output for copying. */
-class EngineException(message: String, val log: String) : Exception(message)
+/** [botCheck]: YouTube's "confirm you're not a bot" refusal, which a VPN's shared address usually causes. */
+class EngineException(message: String, val log: String, val botCheck: Boolean = false) : Exception(message)
 
 object Yt {
     private const val DAY = 24 * 60 * 60 * 1000L
@@ -510,6 +511,19 @@ object Yt {
 
     // ---- errors ----
 
+    /**
+     * YouTube's "confirm you're not a bot" check. It isn't really asking for a login: YouTube puts it on addresses
+     * it distrusts, nearly always a VPN's. Signing in is no fix (and risks the Google account), so it is never offered.
+     */
+    fun botMessage(): String =
+        if (Net.vpn.value) "YouTube is blocking your VPN. Turn it off and tap Retry."
+        else "YouTube is refusing this connection for now (its \"are you a robot\" check). Wait a few minutes and tap Retry, or try another network."
+
+    internal fun isBotCheck(text: String): Boolean {
+        val low = text.lowercase()
+        return "not a bot" in low || "confirm you" in low || "confirm that you" in low
+    }
+
     /** Turns the engine's raw output into a short readable reason plus the full text for "Copy error". */
     fun failure(ctx: Context, raw: String?): EngineException {
         val text = raw.orEmpty().trim()
@@ -517,6 +531,8 @@ object Yt {
             ?: text.lines().lastOrNull { it.isNotBlank() }?.trim()
             ?: "The download engine stopped without saying why."
         val low = line.lowercase()
+        val log = "Grab Pro ${BuildConfig.VERSION_NAME} · yt-dlp ${version(ctx)}\n" + text.take(6000)
+        if (isBotCheck(line)) return EngineException(botMessage(), log, botCheck = true)
         val short = when {
             "unsupported url" in low -> "No downloadable video was recognised at this address."
             "drm" in low -> "This video is DRM-protected. No downloader can save it."
@@ -531,7 +547,6 @@ object Yt {
                 "Could not reach the site. Check your connection."
             else -> line.take(300)
         }
-        val log = "Grab Pro ${BuildConfig.VERSION_NAME} · yt-dlp ${version(ctx)}\n" + text.take(6000)
         return EngineException(short, log)
     }
 }

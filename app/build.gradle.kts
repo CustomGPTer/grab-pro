@@ -22,8 +22,8 @@ android {
         applicationId = "uk.jj.grabpro"
         minSdk = 29            // Android 10
         targetSdk = 36         // Android 16
-        versionCode = 4
-        versionName = "1.0.3"
+        versionCode = 5
+        versionName = "1.0.4"
         // Phones and tablets from the last decade are all arm64. Add "armeabi-v7a" for old 32-bit devices.
         ndk { abiFilters += listOf("arm64-v8a") }
     }
@@ -74,6 +74,7 @@ android {
 }
 
 val youtubedlAndroid = "0.18.1"
+val newPipe = "v0.27.1"
 
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.05.01"))
@@ -100,6 +101,9 @@ dependencies {
     // The PIN and password strength meter (the Password Checker app's engine) uses zxcvbn (MIT).
     implementation("com.nulab-inc:zxcvbn:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+
+    // The YouTube engine: NewPipe Extractor (GPL-3.0), tried first for YouTube; yt-dlp is the backup.
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:$newPipe")
 
     // yt-dlp + ffmpeg + aria2c bundled for Android (GPL-3.0)
     implementation("io.github.junkfood02.youtubedl-android:library:$youtubedlAndroid")

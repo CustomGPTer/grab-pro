@@ -127,6 +127,8 @@ object FileFetcher {
         h: Headers,
         connections: Int,
         limitBytesPerSec: Long,
+        /** Most bytes asked for in one request (0 = no cap). YouTube needs this; other servers don't. */
+        chunk: Long = 0,
         progress: (Long, Long, Long) -> Unit,
     ): Pair<File, Probe> {
         stopping -= id
@@ -167,7 +169,7 @@ object FileFetcher {
         try {
             for (part in parts) if (!part.finished) pool.execute {
                 try {
-                    fetchPart(url, h, data, part, known && p.ranges, limiter) { id in stopping || failure.get() != null }
+                    fetchPart(url, h, data, part, known && p.ranges, limiter, chunk) { id in stopping || failure.get() != null }
                 } catch (_: Stopped) {
                     cancelled.set(true)
                 } catch (t: Throwable) {
@@ -204,12 +206,13 @@ object FileFetcher {
         return out to p
     }
 
-    private fun fetchPart(url: String, h: Headers, data: File, part: Part, ranged: Boolean, limiter: Limiter, stop: () -> Boolean) {
+    private fun fetchPart(url: String, h: Headers, data: File, part: Part, ranged: Boolean, limiter: Limiter, chunk: Long, stop: () -> Boolean) {
         var attempt = 0
         while (!ranged || !part.finished) {
             if (stop()) throw Stopped()
             val from = part.start + part.done.get()
-            val c = open(url, h, if (ranged) "bytes=$from-${part.end}" else null)
+            val to = if (chunk > 0) minOf(part.end, from + chunk - 1) else part.end
+            val c = open(url, h, if (ranged) "bytes=$from-$to" else null)
             try {
                 val code = c.responseCode
                 if (ranged && code != 206) throw IOException("The server stopped sending parts ($code).")

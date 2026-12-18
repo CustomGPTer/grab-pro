@@ -69,6 +69,7 @@ import android.webkit.CookieManager
 import androidx.compose.foundation.layout.navigationBarsPadding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runInterruptible
 
 private sealed interface SheetState {
     data class Loading(val text: String) : SheetState
@@ -323,6 +324,8 @@ fun DownloadSheet(
                     Text("Couldn't get a video from this", style = MaterialTheme.typography.titleSmall)
                     Text(s.message, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
                     val hint = when {
+                        // Catching the page's stream can't work on YouTube (it plays in small pieces), so no advice to try it.
+                        Np.isYouTube(target.url) -> null
                         !target.fromBrowser -> "Open it in the Browser tab, start the video playing, then tap Download. Grab Pro can then save the stream the page plays."
                         target.streams.isEmpty() -> "Start the video playing on the page, then tap Download again so Grab Pro can catch its stream."
                         else -> null
@@ -589,12 +592,31 @@ private suspend fun resolve(ctx: Context, t: Target, picked: Stream?, stage: (St
         asFile(picked.url)?.let { return it }
     }
 
+    // YouTube's bot check (nearly always a VPN) is the real reason whenever it happens, whatever else fails after it.
+    var botCheck = false
+    fun failed(e: EngineException) {
+        if (e.botCheck) botCheck = true
+        reason = if (botCheck) Yt.botMessage() else e.message ?: reason
+        log.append(e.log).append("\n\n")
+    }
+
     suspend fun attempt(src: Source): Lookup? = try {
         Yt.lookup(ctx, src)
     } catch (e: EngineException) {
-        reason = e.message ?: reason
-        log.append(e.log).append("\n\n")
+        failed(e)
         null
+    }
+
+    // One YouTube video: the YouTube engine (NewPipe) first; yt-dlp below is the backup.
+    if (picked == null && Np.handles(t.url)) {
+        stage("Reading video")
+        try {
+            val v = runInterruptible(Dispatchers.IO) { Np.lookup(t.url) }
+            return SheetState.Video(v, Source(t.url, privateSession = private), false)
+        } catch (e: EngineException) {
+            failed(e)
+            stage("Trying the backup engine")
+        }
     }
 
     // An address that plainly ends in a document, archive or app: straight to the file check.
