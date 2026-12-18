@@ -30,6 +30,9 @@ object FileFetcher {
 
     class Stopped : Exception("stopped")
 
+    /** The server refused the address (403). Thrown at once when retrying would not help (see [fetch]'s retryForbidden). */
+    class Forbidden : IOException("The server refused the request (403).")
+
     /** What the server said about the file. */
     data class Probe(val size: Long, val ranges: Boolean, val name: String?, val mime: String?, val etag: String?)
 
@@ -105,6 +108,7 @@ object FileFetcher {
         val c = open(url, h, "bytes=0-0")
         try {
             val code = c.responseCode
+            if (code == 403) throw Forbidden()
             if (code !in 200..299) throw IOException("The server answered $code.")
             val partial = code == 206
             val total = if (partial) c.getHeaderField("Content-Range")?.substringAfter('/')?.trim()?.toLongOrNull() ?: -1L
@@ -129,6 +133,11 @@ object FileFetcher {
         limitBytesPerSec: Long,
         /** Most bytes asked for in one request (0 = no cap). YouTube needs this; other servers don't. */
         chunk: Long = 0,
+        /**
+         * false: a 403 ends the fetch at once with [Forbidden] (the parts saved so far are kept), for callers that
+         * can fetch a fresh address instead, as YouTube's sometimes stop working. true: retried like any other error.
+         */
+        retryForbidden: Boolean = true,
         progress: (Long, Long, Long) -> Unit,
     ): Pair<File, Probe> {
         stopping -= id
@@ -169,7 +178,7 @@ object FileFetcher {
         try {
             for (part in parts) if (!part.finished) pool.execute {
                 try {
-                    fetchPart(url, h, data, part, known && p.ranges, limiter, chunk) { id in stopping || failure.get() != null }
+                    fetchPart(url, h, data, part, known && p.ranges, limiter, chunk, retryForbidden) { id in stopping || failure.get() != null }
                 } catch (_: Stopped) {
                     cancelled.set(true)
                 } catch (t: Throwable) {
@@ -206,7 +215,7 @@ object FileFetcher {
         return out to p
     }
 
-    private fun fetchPart(url: String, h: Headers, data: File, part: Part, ranged: Boolean, limiter: Limiter, chunk: Long, stop: () -> Boolean) {
+    private fun fetchPart(url: String, h: Headers, data: File, part: Part, ranged: Boolean, limiter: Limiter, chunk: Long, retryForbidden: Boolean, stop: () -> Boolean) {
         var attempt = 0
         while (!ranged || !part.finished) {
             if (stop()) throw Stopped()
@@ -215,6 +224,7 @@ object FileFetcher {
             val c = open(url, h, if (ranged) "bytes=$from-$to" else null)
             try {
                 val code = c.responseCode
+                if (code == 403 && !retryForbidden) throw Forbidden()
                 if (ranged && code != 206) throw IOException("The server stopped sending parts ($code).")
                 if (!ranged && code !in 200..299) throw IOException("The server answered $code.")
                 if (!ranged) part.done.set(0)
@@ -236,6 +246,12 @@ object FileFetcher {
                 if (!ranged) return              // a single unsized stream ends when the server closes it
             } catch (e: Stopped) {
                 throw e
+            } catch (e: Forbidden) {
+                if (!retryForbidden) throw e
+                if (++attempt > 6) throw e
+                val wait = (1000L shl (attempt - 1)).coerceAtMost(30_000)
+                val until = System.currentTimeMillis() + wait
+                while (System.currentTimeMillis() < until) { if (stop()) throw Stopped(); Thread.sleep(200) }
             } catch (e: IOException) {
                 if (++attempt > 6) throw e
                 // Back off a little more each time: 1, 2, 4, 8, 16, 30 seconds.

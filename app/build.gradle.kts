@@ -22,8 +22,8 @@ android {
         applicationId = "uk.jj.grabpro"
         minSdk = 29            // Android 10
         targetSdk = 36         // Android 16
-        versionCode = 5
-        versionName = "1.0.4"
+        versionCode = 6
+        versionName = "1.0.5"
         // Phones and tablets from the last decade are all arm64. Add "armeabi-v7a" for old 32-bit devices.
         ndk { abiFilters += listOf("arm64-v8a") }
     }
@@ -47,6 +47,9 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // NewPipe Extractor uses newer Java library calls (Stream.toList, URLEncoder with a Charset...) that
+        // phones before Android 14 don't have; desugaring adds them, so Android 10 to 13 work too.
+        isCoreLibraryDesugaringEnabled = true
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures {
@@ -104,6 +107,7 @@ dependencies {
 
     // The YouTube engine: NewPipe Extractor (GPL-3.0), tried first for YouTube; yt-dlp is the backup.
     implementation("com.github.TeamNewPipe:NewPipeExtractor:$newPipe")
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 
     // yt-dlp + ffmpeg + aria2c bundled for Android (GPL-3.0)
     implementation("io.github.junkfood02.youtubedl-android:library:$youtubedlAndroid")

@@ -161,7 +161,10 @@ object Downloads {
     /** Refuses to start when the phone is nearly full, rather than failing half way. */
     private fun roomFor(task: Task, dir: File): Boolean {
         val free = try { StatFs(dir.absolutePath).availableBytes } catch (_: Exception) { Long.MAX_VALUE }
-        val need = maxOf(200L * 1024 * 1024, task.totalBytes + task.totalBytes / 10)
+        // A video is fetched as picture and sound, then joined into a new file: room for both copies is needed
+        // (less whatever an earlier, paused run already saved).
+        val copies = if (task.kind == Kind.MEDIA) 2 else 1
+        val need = maxOf(200L * 1024 * 1024, task.totalBytes * copies + task.totalBytes / 10 - task.doneBytes.coerceAtLeast(0))
         if (free >= need) return true
         DownloadStore.update(task.id, persist = true) {
             copy(status = Status.FAILED, phase = "", speed = 0, error = "Not enough space: ${humanSize(free)} free, this needs about ${humanSize(need)}. Free some up, then tap Retry.")

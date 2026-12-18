@@ -498,13 +498,16 @@ object Yt {
         return out
     }
 
-    /** Qualities offered for a batch, where each video's exact resolutions are not known in advance. */
+    /**
+     * Qualities offered for a batch or subscription, where each video's real sizes are not known in advance:
+     * each is a ceiling ("Up to 1080p"), and a video that doesn't reach it is saved at its own best.
+     */
     val batchChoices: List<Choice> = listOf(
         Choice("Best", "", 0, null),
-        Choice("2160p", "", 2160, null),
-        Choice("1080p", "", 1080, null),
-        Choice("720p", "", 720, null),
-        Choice("480p", "", 480, null),
+        Choice("Up to 2160p", "", 2160, null),
+        Choice("Up to 1080p", "", 1080, null),
+        Choice("Up to 720p", "", 720, null),
+        Choice("Up to 480p", "", 480, null),
         Choice("M4A", "", 0, "m4a"),
         Choice("MP3", "", 0, "mp3"),
     )

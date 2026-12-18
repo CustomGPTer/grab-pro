@@ -160,7 +160,8 @@ object Np {
             }
             out += Choice("${res}p", if (v.fps > 30) "${v.fps}fps" else "", res, null, total)
         }
-        if (out.isEmpty() && sound == null) throw EngineException("YouTube offered no formats Grab Pro can save.", "newpipe: no progressive formats")
+        // No picture formats (a live stream, or a page NewPipe can't fully read): let yt-dlp have it.
+        if (out.isEmpty()) throw EngineException("YouTube offered no formats Grab Pro can save.", "newpipe: no progressive video formats")
         out += Choice("M4A", "Audio", 0, "m4a", if (sound != null && sound.m4a) sound.size else 0)
         out += Choice("MP3", "Audio", 0, "mp3")
         return out
@@ -202,7 +203,7 @@ object Np {
         progress: (String, Long, Long, Long) -> Unit,
     ): File {
         progress("Reading video", 0, -1, 0)
-        val i = info(task.url)
+        var i = info(task.url)
         val vs = videos(i)
         val aus = audios(i)
         val name = safeFileName(task.fixedName ?: task.title).ifBlank { "video" }
@@ -216,15 +217,33 @@ object Np {
         // The two files are fetched one after the other; progress counts across both.
         val total = listOfNotNull(video?.size, sound?.size).let { s -> if (s.all { it > 0 }) s.sum() else -1L }
         var before = 0L
-        fun fetch(url: String, dir: String): File {
-            val (f, p) = FileFetcher.fetch(task.id, url, File(tmp, dir), headers(url), Yt.connections(), Yt.limitBytes(), CHUNK) { done, _, speed ->
-                progress("Downloading", before + done, total, speed)
+        /**
+         * Fetches one file. Now and then YouTube hands out an address that refuses every request (403); it is not
+         * worth retrying, so the video is read again for fresh addresses (up to three times), keeping what was saved.
+         */
+        fun fetch(first: String, dir: String, again: (StreamInfo) -> String?): File {
+            var url = first
+            var refreshes = 0
+            while (true) {
+                // FileFetcher clears an earlier stop request when it starts, so a pause between the files is checked here.
+                if (stopped()) throw FileFetcher.Stopped()
+                try {
+                    val (f, p) = FileFetcher.fetch(task.id, url, File(tmp, dir), headers(url), Yt.connections(), Yt.limitBytes(), CHUNK, retryForbidden = false) { done, _, speed ->
+                        progress("Downloading", before + done, total, speed)
+                    }
+                    before += if (p.size > 0) p.size else f.length()
+                    return f
+                } catch (e: FileFetcher.Forbidden) {
+                    if (++refreshes > 3) throw EngineException("YouTube kept refusing the download. Wait a minute and tap Retry.", "newpipe: 403 after $refreshes fresh addresses")
+                    progress("Reconnecting", before, total, 0)
+                    Thread.sleep(1500L * refreshes)
+                    i = info(task.url)
+                    url = again(i) ?: throw EngineException("YouTube no longer offers this quality.", "newpipe: format gone after refresh")
+                }
             }
-            before += if (p.size > 0) p.size else f.length()
-            return f
         }
-        val vFile = video?.let { fetch(it.url, "np-video") }
-        val aFile = sound?.let { fetch(it.url, "np-audio") }
+        val vFile = video?.let { fetch(it.url, "np-video") { s -> pick(videos(s), task.res)?.url } }
+        val aFile = sound?.let { fetch(it.url, "np-audio") { s -> bestAudio(audios(s))?.url } }
         if (stopped()) throw FileFetcher.Stopped()
 
         val meta = listOf("-metadata", "title=${i.name.orEmpty()}", "-metadata", "artist=${i.uploaderName.orEmpty()}")
@@ -255,7 +274,7 @@ object Np {
                 else -> listOf("-c:a", "aac", "-b:a", "192k")
             }
             fun args(withCover: Boolean) = buildList {
-                addAll(cut); add("-i"); add(a.absolutePath)
+                addAll(cut); add("-i"); add(a.absolutePath)          // one input, so cutting it here is exact
                 if (withCover && cover != null) { add("-i"); add(cover.absolutePath) }
                 addAll(listOf("-map", "0:a:0"))
                 if (withCover && cover != null) addAll(listOf("-map", "1:v:0", "-c:v", "mjpeg", "-disposition:v:0", "attached_pic"))
@@ -268,9 +287,12 @@ object Np {
 
         val v = vFile!!
         val out = File(tmp, "$name.mp4")
+        // Just a part: join the whole video first, then cut that single file, so picture, sound and subtitles
+        // are cut together and stay in step (cutting the separate inputs could leave the sound out of sync).
+        val joined = if (cut.isEmpty()) out else File(tmp, "joined.mp4")
         fun args(withSubs: Boolean) = buildList {
-            addAll(cut); add("-i"); add(v.absolutePath)
-            if (aFile != null) { addAll(cut); add("-i"); add(aFile.absolutePath) }
+            add("-i"); add(v.absolutePath)
+            if (aFile != null) { add("-i"); add(aFile.absolutePath) }
             val subIndex = if (aFile != null) 2 else 1
             if (withSubs && subs != null) { add("-i"); add(subs.first.absolutePath) }
             addAll(listOf("-map", "0:v:0"))
@@ -279,9 +301,14 @@ object Np {
             addAll(listOf("-c:v", "copy", "-c:a", "copy", "-movflags", "+faststart"))
             addAll(meta)
         }
-        if (subs != null && ff(args(true), out, "Finishing")) return out
-        if (ff(args(false), out, "Finishing")) return out
-        throw EngineException("The video was downloaded but its picture and sound couldn't be joined.", "ffmpeg merge failed")
+        val ok = (subs != null && ff(args(true), joined, "Finishing")) || ff(args(false), joined, "Finishing")
+        if (!ok) throw EngineException("The video was downloaded but its picture and sound couldn't be joined.", "ffmpeg merge failed")
+        if (cut.isEmpty()) return out
+        if (ff(cut + listOf("-i", joined.absolutePath, "-map", "0", "-c", "copy", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart"), out, "Cutting")) {
+            joined.delete()
+            return out
+        }
+        throw EngineException("The video was downloaded but the part you chose couldn't be cut out.", "ffmpeg cut failed")
     }
 
     /** The largest thumbnail, saved for use as album art. Null if there is none or it won't download. */
@@ -292,10 +319,15 @@ object Np {
 
     /** Real subtitles (not machine captions) in the phone's language, else English. File and 3-letter language. */
     private fun subtitles(i: StreamInfo, tmp: File): Pair<File, String>? = try {
-        val real = i.subtitles.orEmpty().filter { !it.isAutoGenerated && it.format == MediaFormat.VTT && it.isUrl }
+        // Real subtitles only. YouTube lists them as TTML; its caption address hands out WebVTT when asked (fmt=vtt).
+        val real = i.subtitles.orEmpty().filter { !it.isAutoGenerated && it.isUrl && it.content.startsWith("http") }
+            .sortedBy { if (it.format == MediaFormat.VTT) 0 else 1 }
         val wanted = Yt.subtitleLanguages().split(',').map { it.removeSuffix(".*") }.distinct()
         val s = wanted.firstNotNullOfOrNull { lang -> real.firstOrNull { it.languageTag.orEmpty().substringBefore('-').equals(lang, true) } }
-        if (s == null) null else small(s.content, File(tmp, "subs.vtt"))?.let { f ->
+        val address = if (s == null || s.format == MediaFormat.VTT) s?.content
+            else if (Regex("""[?&]fmt=""").containsMatchIn(s.content)) s.content.replace(Regex("""([?&]fmt=)[^&]*"""), "$1vtt")
+            else s.content + "&fmt=vtt"
+        if (s == null || address == null) null else small(address, File(tmp, "subs.vtt"))?.takeIf { it.readText().trimStart('\uFEFF').startsWith("WEBVTT") }?.let { f ->
             f to (try { s.locale?.isO3Language } catch (_: Exception) { null } ?: "und")
         }
     } catch (e: Exception) { Log.w(App.TAG, "subtitles: ${e.message}"); null }
@@ -340,7 +372,13 @@ object Np {
                 c.instanceFollowRedirects = true
                 c.requestMethod = request.httpMethod()
                 c.setRequestProperty("User-Agent", BROWSER_UA)
-                request.headers().forEach { (k, vs) -> if (k != null) { c.setRequestProperty(k, null); vs.forEach { c.addRequestProperty(k, it) } } }
+                // Set, not added: NewPipe's own User-Agent must replace the default rather than sit beside it.
+                request.headers().forEach { (k, vs) ->
+                    if (k != null && vs.isNotEmpty()) {
+                        c.setRequestProperty(k, vs[0])
+                        vs.drop(1).forEach { c.addRequestProperty(k, it) }
+                    }
+                }
                 request.dataToSend()?.let { body ->
                     c.doOutput = true
                     c.outputStream.use { it.write(body) }
