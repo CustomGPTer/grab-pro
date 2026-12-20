@@ -8,6 +8,16 @@
 
 <p align="center"><img src="screens/grab-pro-1.webp" width="220" alt="Grab Pro home screen"> <img src="screens/grab-pro-2.webp" width="220" alt="Grab Pro editor"> <img src="screens/grab-pro-3.webp" width="220" alt="Grab Pro subscriptions"></p>
 
+## Security and privacy at a glance
+
+- **App lock tied to your phone's security chip.** PIN, password or fingerprint, checked with Argon2id, so it can't be guessed off the phone. Wrong tries wait longer each time, and there's an optional erase after 10.
+- **Encrypted vault.** Downloads can be sealed into the vault by themselves. Vault files play, open and even edit inside Grab Pro without ever being written out unencrypted.
+- **Private browsing built in.** Other sites' cookies blocked, a fingerprint guard on every site, and advert and tracker lists updated every day.
+- **Your sign-ins stay on the phone.** Signed-in downloads use your login from Grab Pro's own browser, and it never leaves the device.
+- **VPN guard.** A notice when no VPN is on, with an option to pause downloads if your VPN drops.
+- **Encrypted backups.** Settings, history, subscriptions and collections in one password-locked file.
+- **Checked, not claimed.** No adverts, no trackers, no analytics, no account. The [X-ray on torusapps.com](https://torusapps.com/grab-pro/) gives Grab Pro a privacy score of 92 (Excellent).
+
 ## About Grab Pro
 
 Everything in Grab, plus faster downloads, everything on a page in one list, any file, signed-in downloads, subscriptions that download new videos by themselves, an editor, a library with collections, and an app lock with an encrypted vault and a player for every format.
