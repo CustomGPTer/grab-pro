@@ -1,9 +1,31 @@
-Grab Pro 1.0.5
+Grab Pro 1.0.6
 
-- Downloads recover by themselves when a site's download address stops working part way, instead of failing
-- Subtitles are saved inside videos when the site has real (not machine-made) subtitles
-- "Just a part" keeps picture, sound and subtitles in step
-- Phones on Android 10 to 13 are fully supported by the new download engine
-- Pausing between the picture and sound of a video now pauses straight away
-- The free-space check allows room for joining picture and sound, so a large video can't fill the phone half way
-- Quality choices for playlists and subscriptions now read "Up to 1080p" and so on, as each video is saved at its own best up to that size
+A full check of the whole app, with 55 bugs fixed. No new permissions.
+
+Downloads
+- Files whose size the site doesn't give are saved in full, not empty
+- Wi-Fi only, charging only and your download hours are kept to while a download is running, and downloads carry on by themselves afterwards
+- Downloads wait and carry on when the connection drops, instead of failing
+- If the phone is too full to save a finished download, Retry saves it without downloading it again
+- Pictures and files the site labels wrongly are saved properly, and long names in any language work
+- Downloads set for later still start after the phone restarts
+- Links that move from http to https work
+
+Lock, vault and private tabs
+- The lock's delay is kept to while the phone is asleep
+- The PIN pad fits sideways and in split screen
+- Downloads started in a private tab never use your normal tabs' logins
+- If a download can't be sealed into the vault, you're told where it went
+
+Browser and subscriptions
+- A web page crashing no longer closes Grab Pro
+- The offer to download a copied link stays up long enough to tap
+- Subscriptions fetch every new video, including ones added to the end of a playlist
+
+Editor, files and player
+- "Start here" and "End here" no longer close the editor, and turning the phone keeps your edit
+- Buttons can be reached on short screens
+- Files you rename, move or seal still open from Downloads
+- "Open" works for private files
+- The screen turns off as usual when a video is paused
+- The Download button and PIN keys work with TalkBack
