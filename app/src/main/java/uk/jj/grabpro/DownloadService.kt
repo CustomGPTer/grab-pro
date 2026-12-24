@@ -22,8 +22,7 @@ class DownloadService : Service(), Downloads.Host {
             // Android can refuse (e.g. its daily background allowance is used up). Carry on while the app is open.
             Log.w(App.TAG, "could not enter foreground: ${e.message}")
         }
-        Downloads.host = this
-        Downloads.pump()
+        Downloads.attach(this)
         return START_NOT_STICKY
     }
 
@@ -37,7 +36,7 @@ class DownloadService : Service(), Downloads.Host {
 
     /** Android 15+ caps this kind of background work at 6 hours a day. Park what is running; it resumes on next open. */
     override fun onTimeout(startId: Int, fgsType: Int) {
-        Downloads.park()
+        Downloads.detach(this)
         Downloads.post(
             Downloads.NOTIF_ID + 1,
             android.app.Notification.Builder(this, App.CHANNEL_DONE)

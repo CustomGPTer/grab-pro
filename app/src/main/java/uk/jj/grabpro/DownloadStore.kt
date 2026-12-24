@@ -203,13 +203,28 @@ object DownloadStore {
         if (persist) save()
     }
 
-    /** Atomically takes the next waiting task whose start time has come and marks it running. */
+    /**
+     * Atomically takes the next waiting task whose start time has come and marks it running. [busy] are tasks whose
+     * last run is still winding down (just paused, say): they wait until it has let go of their files.
+     */
     @Synchronized
-    fun claimNext(): Task? {
+    fun claimNext(busy: Set<String> = emptySet()): Task? {
         val now = System.currentTimeMillis()
-        val next = _tasks.value.firstOrNull { it.status == Status.QUEUED && it.startAt <= now } ?: return null
+        val next = _tasks.value.firstOrNull { it.status == Status.QUEUED && it.startAt <= now && it.id !in busy } ?: return null
         update(next.id, persist = true) { copy(status = Status.RUNNING, eta = -1, phase = "Starting", error = null, log = null) }
         return get(next.id)
+    }
+
+    /** A finished file was renamed, moved or sealed into the vault: the download it came from follows it there. */
+    fun relocate(from: String, to: String, name: String? = null, folder: String? = null) {
+        if (_tasks.value.none { it.outputUri == from }) return
+        _tasks.update { l ->
+            l.map {
+                if (it.outputUri != from) it
+                else it.copy(outputUri = to, outputName = name ?: it.outputName, folder = folder ?: it.folder, privateFile = to.startsWith("file:"))
+            }
+        }
+        save()
     }
 
     /** The earliest future start time among waiting tasks, or null if nothing is scheduled. */

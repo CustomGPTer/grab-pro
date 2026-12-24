@@ -15,6 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -112,6 +113,18 @@ import uk.jj.grabpro.queryPrivate
 import uk.jj.grabpro.secure.Keyring
 import uk.jj.grabpro.secure.Vault
 import java.io.File
+
+/** The part to keep once its start is moved to [at] (0 to 1): never past its end, and always inside the video. */
+internal fun startAt(range: ClosedFloatingPointRange<Float>, at: Float): ClosedFloatingPointRange<Float> {
+    val end = range.endInclusive.coerceAtLeast(0.001f)
+    return at.coerceIn(0f, end - 0.001f)..end
+}
+
+/** The part to keep once its end is moved to [at]: never before its start, and always inside the video. */
+internal fun endAt(range: ClosedFloatingPointRange<Float>, at: Float): ClosedFloatingPointRange<Float> {
+    val start = range.start.coerceAtMost(0.999f)
+    return start..at.coerceIn(start + 0.001f, 1f)
+}
 
 /** "75000" -> "1:15", "3725000" -> "1:02:05". */
 fun clockOf(ms: Long): String {
@@ -258,7 +271,12 @@ internal fun EditorScreen(input: EditInput, player: Player, vaultSize: Long?, cl
 
     BackHandler { close() }
 
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding()) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding()) {
+    // On a short screen (sideways, split in two) the preview is smaller and everything scrolls together, so the tools
+    // and the Save button are never pushed off the bottom.
+    val short = maxHeight < 620.dp
+    val room = maxHeight
+    Column(if (short) Modifier.fillMaxWidth().verticalScroll(rememberScrollState()) else Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             RoundIcon(R.drawable.ic_back, "Back", onClick = close)
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
@@ -275,7 +293,7 @@ internal fun EditorScreen(input: EditInput, player: Player, vaultSize: Long?, cl
 
         // Preview
         Box(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(max = 300.dp).aspectRatio(if (video) aspect.coerceIn(0.5f, 2.4f) else 2.2f, matchHeightConstraintsFirst = true)
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(max = if (short) (room * 0.45f).coerceIn(120.dp, 300.dp) else 300.dp).aspectRatio(if (video) aspect.coerceIn(0.5f, 2.4f) else 2.2f, matchHeightConstraintsFirst = true)
                 .clip(RoundedCornerShape(20.dp)).background(Color.Black).align(Alignment.CenterHorizontally)
                 .clickable { if (playing) player.pause() else { if (position >= endMs - 200 && tool == Tool.TRIM) player.seekTo(startMs); player.play() } },
             contentAlignment = Alignment.Center,
@@ -309,7 +327,7 @@ internal fun EditorScreen(input: EditInput, player: Player, vaultSize: Long?, cl
             tools.forEach { t -> Pill(t.label, tool == t, icon = t.icon) { tool = t } }
         }
 
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column((if (short) Modifier else Modifier.weight(1f).verticalScroll(rememberScrollState())).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             when (tool) {
                 Tool.TRIM, Tool.GIF -> {
                     ProCard(Modifier.fillMaxWidth()) {
@@ -326,10 +344,10 @@ internal fun EditorScreen(input: EditInput, player: Player, vaultSize: Long?, cl
                         Spacer(Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             SoftButton("Start here", Modifier.weight(1f), enabled = duration > 0) {
-                                val f = (position.toFloat() / duration).coerceIn(0f, range.endInclusive - 0.001f); range = f..range.endInclusive
+                                range = startAt(range, position.toFloat() / duration)
                             }
                             SoftButton("End here", Modifier.weight(1f), enabled = duration > 0) {
-                                val f = (position.toFloat() / duration).coerceIn(range.start + 0.001f, 1f); range = range.start..f
+                                range = endAt(range, position.toFloat() / duration)
                             }
                         }
                         SoftButton("Play the part", Modifier.fillMaxWidth().padding(top = 8.dp), icon = R.drawable.ic_play, enabled = duration > 0) {
@@ -450,6 +468,7 @@ internal fun EditorScreen(input: EditInput, player: Player, vaultSize: Long?, cl
             )
         }
     }
+    }
 
     if (picking) ClipPicker(vaultAllowed = Keyring.unlocked, onPick = { clips.addAll(it); picking = false }, onClose = { picking = false })
     job?.let { j -> JobPanel(j, onClose = { if (j.status != EditStatus.RUNNING && j.status != EditStatus.WAITING) { EditWork.dismiss(j.id); jobId = null } }, onLeave = close) }
@@ -502,7 +521,7 @@ private fun JobPanel(j: EditJob, onClose: () -> Unit, onLeave: () -> Unit) {
             Column {
                 Text(j.message.ifBlank { "Getting ready" }, style = MaterialTheme.typography.bodyMedium)
                 if (running) {
-                    ProgressLine(if (j.message == "Getting ready" || j.message.startsWith("Reading")) -1f else j.progress, Modifier.fillMaxWidth().padding(top = 14.dp))
+                    ProgressLine(if (j.message == "Getting ready" || j.message.startsWith("Reading")) -1f else j.progress * 100f, Modifier.fillMaxWidth().padding(top = 14.dp))
                     Text("${(j.progress * 100).toInt()}%", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
                     Text(
                         "You can leave this screen. It carries on and lets you know when it's done.",

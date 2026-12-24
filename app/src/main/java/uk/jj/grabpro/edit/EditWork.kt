@@ -104,7 +104,8 @@ object EditWork {
         scope.launch {
             try { perform(next) } catch (e: Throwable) {
                 Log.w(App.TAG, "edit failed", e)
-                update(next.id) { copy(status = EditStatus.FAILED, message = e.message ?: "The edit didn't work.", log = e.stackTraceToString().take(3000)) }
+                val full = e.message.orEmpty().let { "ENOSPC" in it || "No space" in it }
+                update(next.id) { copy(status = EditStatus.FAILED, message = if (full) "The phone ran out of space." else e.message ?: "The edit didn't work.", log = e.stackTraceToString().take(3000)) }
             } finally {
                 notifyDone(next.id)
                 synchronized(this@EditWork) { running = false }
@@ -160,8 +161,8 @@ object EditWork {
             val first = job.inputs.first()
             val outName = Recipes.outName(job.op, infos.first(), first.name, infos.any { it.hasVideo })
             val out = File(dir, "out." + outName.substringAfterLast('.'))
-            // Room for the result: about the size of what goes in, plus a margin.
-            val need = job.inputs.sumOf { sizeOf(ctx, it, vaultItems) } + 200L * 1024 * 1024
+            // Room for the result, and for the second copy that saving to Gallery or sealing into the vault makes of it.
+            val need = Recipes.roomFor(job.op, job.inputs.sumOf { sizeOf(ctx, it, vaultItems) }, infos, if (first.place == Place.PRIVATE) 1 else 2)
             if (StatFs(dir.absolutePath).availableBytes < need)
                 throw IllegalStateException("Not enough free space. Free up about ${humanSize(need)} and try again.")
             if (cancel.get()) { update(job.id) { copy(status = EditStatus.CANCELLED, message = "Cancelled") }; return }

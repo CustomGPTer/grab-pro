@@ -107,9 +107,12 @@ object Keyring {
         object NoMemory : Result()
         /** The fingerprint step is on and the phone has not released its key: nothing was tried or counted. */
         object NeedPresence : Result()
+        /** The phone couldn't read the lock's record (its security chip didn't answer, say): no PIN was tried or counted. */
+        object Unreadable : Result()
     }
     class NotEnoughMemory : IOException("Not enough free memory to check it. Close other apps and try again.")
     class PresenceNeeded : IOException("Confirm with your fingerprint or screen lock first")
+    private class RecordUnreadable(cause: Exception) : IOException("The lock's record couldn't be read", cause)
 
     private fun argon(pin: String, salt: ByteArray, p: Argon2.Params): ByteArray {
         val pw = pin.toByteArray(Charsets.UTF_8)
@@ -162,11 +165,15 @@ object Keyring {
 
     /** Opens the vault key with [pin]; throws on a wrong PIN. Does not touch the wrong-PIN count. Also gives the password-only record. */
     private fun open(pin: String, l: ByteArray? = layer): Pair<ByteArray, ByteArray> {
-        val b = portable(l)
-        require(b.size >= HEADER + 60 + 28 && b.copyOfRange(0, 8).contentEquals(MAGIC)) { "The PIN record is damaged" }
-        val bb = ByteBuffer.wrap(b, 24, 12)
-        val p = Argon2.Params(bb.int, bb.int, bb.int)
-        require(p.memoryKb in 8..1_048_576 && p.iterations in 1..10 && p.parallelism in 1..4) { "Unsupported PIN record" }
+        val b: ByteArray; val p: Argon2.Params
+        // A record that can't be read says nothing about the PIN, so it must never count as a wrong one.
+        try {
+            b = portable(l)
+            require(b.size >= HEADER + 60 + 28 && b.copyOfRange(0, 8).contentEquals(MAGIC)) { "The PIN record is damaged" }
+            val bb = ByteBuffer.wrap(b, 24, 12)
+            p = Argon2.Params(bb.int, bb.int, bb.int)
+            require(p.memoryKb in 8..1_048_576 && p.iterations in 1..10 && p.parallelism in 1..4) { "Unsupported PIN record" }
+        } catch (e: PresenceNeeded) { throw e } catch (e: Exception) { throw RecordUnreadable(e) }
         val header = b.copyOfRange(0, HEADER)
         val wrap = argon(pin, b.copyOfRange(8, 24), p)
         try {
@@ -196,7 +203,7 @@ object Keyring {
     fun unlock(pin: String, layerKey: ByteArray? = null, erase: (() -> Unit)? = null): Result {
         if (presenceRequired && layerKey == null) return Result.NeedPresence
         val wait = guard.remaining(); if (wait > 0) return Result.Wait(wait)
-        val (k, record) = try { open(pin, layerKey) } catch (e: NotEnoughMemory) { return Result.NoMemory } catch (e: PresenceNeeded) { return Result.NeedPresence } catch (e: Exception) {
+        val (k, record) = try { open(pin, layerKey) } catch (e: NotEnoughMemory) { return Result.NoMemory } catch (e: PresenceNeeded) { return Result.NeedPresence } catch (e: RecordUnreadable) { return Result.Unreadable } catch (e: Exception) {
             if (guard.failed()) { erase?.invoke(); guard.resetAfterErase(); return Result.Erased }
             return Result.Wrong(guard.remaining())
         }
@@ -219,7 +226,7 @@ object Keyring {
     /** Checks a PIN without unlocking anything new (to confirm it's you). Counts as a try. */
     fun verify(pin: String, erase: (() -> Unit)? = null): Result {
         val wait = guard.remaining(); if (wait > 0) return Result.Wait(wait)
-        return try { open(pin).first.fill(0); guard.succeeded(); Result.Ok } catch (e: NotEnoughMemory) { Result.NoMemory } catch (e: PresenceNeeded) { Result.NeedPresence } catch (e: Exception) {
+        return try { open(pin).first.fill(0); guard.succeeded(); Result.Ok } catch (e: NotEnoughMemory) { Result.NoMemory } catch (e: PresenceNeeded) { Result.NeedPresence } catch (e: RecordUnreadable) { Result.Unreadable } catch (e: Exception) {
             if (guard.failed()) { erase?.invoke(); guard.resetAfterErase(); Result.Erased } else Result.Wrong(guard.remaining())
         }
     }
@@ -439,7 +446,8 @@ object Vault {
             require(total == src.length()) { "The file changed while it was being sealed" }
             // Read the sealed copy back and check it matches before anything else happens.
             val got = MessageDigest.getInstance("SHA-256")
-            reader(part, id, k.clone()).use { r -> val b = ByteArray(1 shl 16); var pos = 0L; while (pos < total) { val n = r.read(pos, b, 0, b.size); if (n <= 0) break; got.update(b, 0, n); pos += n } }
+            // (Grab Pro locking meanwhile doesn't stop this: nothing is shown, and the file is half way in.)
+            Reader(part, id, k.clone(), Keyring.epoch, false).use { r -> val b = ByteArray(1 shl 16); var pos = 0L; while (pos < total) { val n = r.read(pos, b, 0, b.size); if (n <= 0) break; got.update(b, 0, n); pos += n } }
             require(MessageDigest.isEqual(want.digest(), got.digest())) { "The sealed copy didn't match. The original is untouched." }
             val o = JSONObject().put("name", src.name).put("size", total).put("added", System.currentTimeMillis()).put("source", source)
             Crypto.atomicWrite(meta, Crypto.gcmEncrypt(o.toString().toByteArray(Charsets.UTF_8), k, "$id/meta"))
@@ -556,6 +564,19 @@ object Vault {
         val d = File(root(ctx), "${item.id}.data"); val m = File(root(ctx), "${item.id}.meta")
         d.delete(); m.delete(); File(root(ctx), "${item.id}.box").delete()
         return !d.exists() && !m.exists()
+    }
+
+    /**
+     * Tidies up after a seal that was cut short. A record is only written once the sealed copy has been checked, so a
+     * part-file with a record is finished off; one without is no use and goes. [before]: only files older than this.
+     */
+    fun cleanUp(ctx: Context, before: Long) {
+        for (p in root(ctx).listFiles { f -> f.name.endsWith(".partial") && f.lastModified() < before }.orEmpty()) {
+            val id = p.name.removeSuffix(".partial")
+            val recorded = File(root(ctx), "$id.meta").isFile || File(root(ctx), "$id.box").isFile
+            val body = File(root(ctx), "$id.data")
+            if (!recorded || body.exists() || !p.renameTo(body)) p.delete()
+        }
     }
 
     /** Everything in the vault goes (after too many wrong PINs, with Erase turned on). */

@@ -35,6 +35,9 @@ object AppLock {
     @Volatile private var watching = false
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private val lockLater = Runnable { lock() }
+    /** When Grab Pro was left, on the clock that keeps going while the phone sleeps. 0 = it is in front. */
+    private var leftAt = 0L
+    private fun lockDelay() = Prefs.LOCK_AFTER.getOrElse(Prefs.lockAfter.value) { 30 } * 1000L
     private lateinit var app: Context
 
     fun init(ctx: Context) {
@@ -52,15 +55,23 @@ object AppLock {
         }
         // A lock left on with no record at all can't be opened: treat it as off.
         if (Prefs.lockOn.value && !Keyring.configured) Prefs.lockOn.value = false
+        // The other way round: a PIN or password is set up but the settings no longer say so, because they couldn't be
+        // read and started afresh. The lock stays on. Which of the two it was isn't known, so the box takes either.
+        if (!Prefs.lockOn.value && Keyring.configured) { Prefs.lockType.value = UNKNOWN; Prefs.lockLen.value = 0; Prefs.lockOn.value = true }
         if (Prefs.lockOn.value) locked.value = true
         try {
             ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
                 override fun onStop(owner: LifecycleOwner) {
                     if (!Prefs.lockOn.value) return
-                    val secs = Prefs.LOCK_AFTER.getOrElse(Prefs.lockAfter.value) { 30 }
-                    if (secs == 0) lock() else main.postDelayed(lockLater, secs * 1000L)
+                    leftAt = android.os.SystemClock.elapsedRealtime()
+                    if (lockDelay() == 0L) lock() else main.postDelayed(lockLater, lockDelay())
                 }
-                override fun onStart(owner: LifecycleOwner) { main.removeCallbacks(lockLater) }
+                override fun onStart(owner: LifecycleOwner) {
+                    main.removeCallbacks(lockLater)
+                    // A timer stands still while the phone sleeps, so the time away is checked here as well.
+                    if (leftAt > 0 && android.os.SystemClock.elapsedRealtime() - leftAt >= lockDelay()) lock()
+                    leftAt = 0
+                }
             })
         } catch (_: Exception) { }
     }
@@ -73,14 +84,20 @@ object AppLock {
     /** Tries a PIN or password on the lock screen. Slow on purpose (about a second): call it off the main thread. */
     fun tryPin(pin: String, layerKey: ByteArray? = null): Keyring.Result {
         val r = Keyring.unlock(pin, layerKey) { eraseAll() }
-        if (r is Keyring.Result.Ok) locked.value = false
+        if (r is Keyring.Result.Ok) {
+            // Now it's known which it is.
+            if (Prefs.lockType.value == UNKNOWN) remember(pin, password = pin.length !in 4..12 || !pin.all(Char::isDigit))
+            locked.value = false
+        }
         return r
     }
 
     /** True when the lock uses a password rather than a PIN. */
-    val isPassword: Boolean get() = Prefs.lockType.value == "password"
+    val isPassword: Boolean get() = Prefs.lockType.value != "pin"
+    /** [Prefs.lockType] when the settings were lost: the lock is on, but whether it is a PIN or a password isn't known. */
+    private const val UNKNOWN = "unknown"
     /** "PIN" or "password", for messages. */
-    val word: String get() = if (isPassword) "password" else "PIN"
+    val word: String get() = if (Prefs.lockType.value == UNKNOWN) "PIN or password" else if (isPassword) "password" else "PIN"
 
     private fun remember(secret: String, password: Boolean) {
         Prefs.lockType.value = if (password) "password" else "pin"
@@ -246,6 +263,7 @@ object AppLock {
         is Keyring.Result.Wait -> "Too many wrong ${w}s. Try again in ${Guard.describe(r.waitMs)}."
         is Keyring.Result.Erased -> "Too many wrong ${w}s. Grab Pro has erased its private files."
         is Keyring.Result.NoMemory -> "Not enough free memory to check the $w. Close other apps and try again."
+        is Keyring.Result.Unreadable -> "Your phone couldn't read the lock's record just now, so your $w wasn't tried and nothing was counted. Restart the phone, then try again."
         is Keyring.Result.NeedPresence -> "Confirm with your fingerprint or screen lock first, then your $w is tried."
     } }
 }

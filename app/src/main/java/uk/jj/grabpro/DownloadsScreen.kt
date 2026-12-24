@@ -172,7 +172,7 @@ fun DownloadsScreen(padding: PaddingValues, onPaste: (String) -> Unit, onOpenSet
             Text("Nothing here.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(20.dp))
         }
 
-        items(shown, key = { it.id }) { TaskCard(it, ctx, blocked, missing = it.id in missing) }
+        items(shown, key = { it.id }) { TaskCard(it, ctx, blocked, missing = it.id in missing, message = message) }
     }
 
     if (showSubs) SubsScreen(onClose = { showSubs = false }, message = message)
@@ -180,7 +180,7 @@ fun DownloadsScreen(padding: PaddingValues, onPaste: (String) -> Unit, onOpenSet
 }
 
 @Composable
-private fun TaskCard(task: Task, ctx: Context, blocked: String?, missing: Boolean = false) {
+private fun TaskCard(task: Task, ctx: Context, blocked: String?, missing: Boolean = false, message: (String) -> Unit = {}) {
     val c = MaterialTheme.colorScheme
     val pro = LocalPro.current
     val failed = task.status == Status.FAILED
@@ -244,7 +244,7 @@ private fun TaskCard(task: Task, ctx: Context, blocked: String?, missing: Boolea
                             RoundIcon(R.drawable.ic_play, "Play", small, tint = Color.White, background = c.primary) {
                                 uk.jj.grabpro.play.PlayerActivity.open(ctx, Uri.parse(task.outputUri), task.outputName ?: task.title)
                             }
-                        else if (task.outputUri != null) RoundIcon(R.drawable.ic_open, "Open", small) { openWith(ctx, Uri.parse(task.outputUri), task.mime) }
+                        else if (task.outputUri != null) RoundIcon(R.drawable.ic_open, "Open", small) { openWith(ctx, Uri.parse(task.outputUri), task.mime, message) }
                         if (task.outputUri != null && (Library.isVideo(name) || Library.isAudio(name))) RoundIcon(R.drawable.ic_cut, "Edit", small) {
                             val u = Uri.parse(task.outputUri)
                             uk.jj.grabpro.edit.EditorActivity.start(ctx,
@@ -269,12 +269,6 @@ private fun TaskCard(task: Task, ctx: Context, blocked: String?, missing: Boolea
             ProgressLine(task.progress, Modifier.padding(end = 8.dp), muted = true)
         }
     }
-}
-
-private fun openWith(ctx: Context, uri: Uri, mime: String?) {
-    val i = android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, mime ?: ctx.contentResolver.getType(uri) ?: "*/*")
-        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-    try { ctx.startActivity(android.content.Intent.createChooser(i, "Open with").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) { }
 }
 
 private fun quality(t: Task): String = buildString {

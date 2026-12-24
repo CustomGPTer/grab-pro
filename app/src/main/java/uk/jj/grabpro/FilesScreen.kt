@@ -66,6 +66,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
+import androidx.activity.compose.BackHandler
 
 /** A saved download. [file] is set for one kept in Grab Pro's private folder. */
 data class MediaFile(val uri: Uri, val name: String, val size: Long, val added: Long, val mime: String, val isAudio: Boolean, val file: File? = null) {
@@ -121,7 +122,7 @@ internal fun queryGallery(ctx: Context, shelf: Int): List<MediaFile> {
 internal fun queryPrivate(ctx: Context): List<MediaFile> =
     Library.privateDir(ctx).listFiles().orEmpty().filter { it.isFile }.sortedByDescending { it.lastModified() }.map {
         val audio = Library.isAudio(it.name)
-        val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(it.extension.lowercase()) ?: if (audio) "audio/*" else "video/*"
+        val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(it.extension.lowercase()) ?: if (audio) "audio/*" else if (Library.isVideo(it.name)) "video/*" else "*/*"
         MediaFile(Uri.fromFile(it), it.name, it.length(), it.lastModified(), mime, audio, it)
     }
 
@@ -152,7 +153,8 @@ fun FilesScreen(padding: PaddingValues, message: (String) -> Unit, startShelf: I
     var collecting by remember { mutableStateOf<MediaFile?>(null) }
     var newCollection by remember { mutableStateOf(false) }
     var collectionMenu by remember { mutableStateOf<LibCollection?>(null) }
-    var viewing by remember { mutableStateOf<Int?>(null) }
+    /** The pictures being looked through, as they were when the viewer opened, and the one it opened on. */
+    var viewing by remember { mutableStateOf<Pair<List<MediaFile>, Int>?>(null) }
     var sealing by remember { mutableStateOf<String?>(null) }
     var sortMenu by remember { mutableStateOf(false) }
     val lockOn by Prefs.lockOn.flow.collectAsStateWithLifecycle()
@@ -171,6 +173,10 @@ fun FilesScreen(padding: PaddingValues, message: (String) -> Unit, startShelf: I
             else -> withContext(Dispatchers.IO) { queryGallery(ctx, shelf) }
         }
     }
+    // Back closes a collection or the search first, as their own arrows do, rather than leaving Grab Pro.
+    BackHandler(enabled = (inCollections && current != null) || searching) {
+        if (searching) { searching = false; query = "" } else openCollection = null
+    }
     val files = remember(all, sort, query, current, inCollections) {
         val base = if (inCollections) {
             if (current == null) emptyList() else { val byUri = all.associateBy { it.uri.toString() }; current.items.mapNotNull { byUri[it] } }
@@ -178,7 +184,7 @@ fun FilesScreen(padding: PaddingValues, message: (String) -> Unit, startShelf: I
         if (query.isBlank()) base else base.filter { it.name.contains(query.trim(), ignoreCase = true) }
     }
     val pictures = files.filter { it.isImage }
-    val watching = remember(all, shelf, query, refresh) {
+    val watching = remember(all, shelf, query, refresh, changes) {
         if (query.isNotBlank() || shelf !in 0..2) emptyList()
         else { val byUri = all.associateBy { it.uri.toString() }; Prefs.partWatched().mapNotNull { (k, pd) -> byUri[k]?.let { it to pd } }.take(10) }
     }
@@ -198,8 +204,8 @@ fun FilesScreen(padding: PaddingValues, message: (String) -> Unit, startShelf: I
 
     fun open(f: MediaFile) = when {
         f.playable -> uk.jj.grabpro.play.PlayerActivity.open(ctx, f.uri, f.name)
-        f.isImage -> viewing = pictures.indexOf(f)
-        else -> openElsewhere(ctx, f)
+        f.isImage -> viewing = pictures to pictures.indexOf(f)
+        else -> openElsewhere(ctx, f, message)
     }
 
     fun edit(f: MediaFile) = uk.jj.grabpro.edit.EditorActivity.start(
@@ -271,11 +277,11 @@ fun FilesScreen(padding: PaddingValues, message: (String) -> Unit, startShelf: I
             files.isEmpty() && watching.isEmpty() -> when {
                 inCollections -> Column {
                     CollectionHeader(current!!, onBack = { openCollection = null }, onMenu = { collectionMenu = current })
-                    EmptyState("Nothing here yet", "Add files from any shelf with their ⋯ menu, Add to a collection.", icon = R.drawable.ic_collection)
+                    EmptyState("Nothing here yet", "Add files from any shelf with their ⋯ menu, Add to a collection.", icon = R.drawable.ic_collection, scroll = true)
                 }
-                query.isNotBlank() -> EmptyState("Nothing matches", "No file name contains \"${query.trim()}\".", icon = R.drawable.ic_search)
-                showPrivate -> EmptyState("No private files", "Tick 'Save privately' when downloading to keep a file here, hidden from Gallery and other apps. Private files are deleted if Grab Pro is uninstalled.", icon = R.drawable.ic_private)
-                else -> EmptyState("No files yet", "Finished downloads are saved under Grab Pro in Movies, Music, Pictures and Download. They appear here and in your other apps.", icon = R.drawable.ic_folder)
+                query.isNotBlank() -> EmptyState("Nothing matches", "No file name contains \"${query.trim()}\".", icon = R.drawable.ic_search, scroll = true)
+                showPrivate -> EmptyState("No private files", "Tick 'Save privately' when downloading to keep a file here, hidden from Gallery and other apps. Private files are deleted if Grab Pro is uninstalled.", icon = R.drawable.ic_private, scroll = true)
+                else -> EmptyState("No files yet", "Finished downloads are saved under Grab Pro in Movies, Music, Pictures and Download. They appear here and in your other apps.", icon = R.drawable.ic_folder, scroll = true)
             }
             else -> LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (inCollections && current != null) item { CollectionHeader(current, onBack = { openCollection = null }, onMenu = { collectionMenu = current }) }
@@ -290,7 +296,7 @@ fun FilesScreen(padding: PaddingValues, message: (String) -> Unit, startShelf: I
                 }
                 items(files, key = { it.uri.toString() }) { f ->
                     FileRow(
-                        f,
+                        f, changes, message,
                         onOpen = { open(f) },
                         onSeal = if (lockOn) ({ seal(f) }) else null,
                         onDelete = { pendingDelete = f },
@@ -300,7 +306,8 @@ fun FilesScreen(padding: PaddingValues, message: (String) -> Unit, startShelf: I
                         onUncollect = if (inCollections && current != null) ({ Shelves.toggle(current.id, f.uri.toString()) }) else null,
                         onMoveToGallery = {
                             scope.launch {
-                                withContext(Dispatchers.IO) { try { f.file?.let { Library.moveToGallery(ctx, it) } } catch (_: Exception) { } }
+                                val moved = withContext(Dispatchers.IO) { try { f.file?.let { Library.moveToGallery(ctx, it) }; true } catch (_: Exception) { false } }
+                                message(if (moved) "Moved to Gallery" else "Couldn't move ${f.name}. Check there's enough free space and try again.")
                                 refresh++
                             }
                         },
@@ -310,10 +317,10 @@ fun FilesScreen(padding: PaddingValues, message: (String) -> Unit, startShelf: I
         }
     }
 
-    viewing?.let { start ->
+    viewing?.let { (shown, start) ->
         PictureViewer(
-            count = pictures.size, start = start, title = { pictures[it].name },
-            load = { i, side -> withContext(Dispatchers.IO) { loadPicture(ctx, pictures[i], side) } },
+            count = shown.size, start = start, title = { shown[it].name },
+            load = { i, side -> withContext(Dispatchers.IO) { loadPicture(ctx, shown[i], side) } },
             onClose = { viewing = null },
         )
     }
@@ -402,11 +409,11 @@ fun FilesScreen(padding: PaddingValues, message: (String) -> Unit, startShelf: I
             text = { Text(f.name) },
             confirmButton = {
                 TextButton(onClick = {
-                    try {
-                        if (f.file != null) f.file.delete() else ctx.contentResolver.delete(f.uri, null, null)
+                    val gone = try { if (f.file != null) f.file.delete() else ctx.contentResolver.delete(f.uri, null, null) > 0 } catch (_: Exception) { false }
+                    if (gone) {
                         Prefs.setPlayPosition(f.uri.toString(), 0)
                         Shelves.forget(f.uri.toString())
-                    } catch (_: Exception) { }
+                    } else message("Couldn't delete ${f.name}. Try deleting it in your Files app.")
                     pendingDelete = null
                     refresh++
                 }) { Text("Delete") }
@@ -433,7 +440,7 @@ private fun NameDialog(title: String, start: String, confirm: String, onDismiss:
 internal fun CollectionGrid(list: List<LibCollection>, onOpen: (LibCollection) -> Unit, onMenu: (LibCollection) -> Unit, onNew: () -> Unit) {
     if (list.isEmpty()) {
         EmptyState("No collections yet", "Make collections to group files your way: a series, an album, a trip. A file can be in as many as you like.",
-            icon = R.drawable.ic_collection, action = "New collection", onAction = onNew)
+            icon = R.drawable.ic_collection, action = "New collection", scroll = true, onAction = onNew)
         return
     }
     val pro = LocalPro.current
@@ -479,7 +486,7 @@ private fun ContinueCard(f: MediaFile, pos: Long, dur: Long, onClick: () -> Unit
             Box(Modifier.size(34.dp).clip(RoundedCornerShape(50)).background(androidx.compose.ui.graphics.Color(0x99000000)), contentAlignment = Alignment.Center) {
                 Icon(painterResource(R.drawable.ic_play), null, tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(20.dp))
             }
-            if (dur > 0) ProgressLine((pos.toFloat() / dur).coerceIn(0f, 1f), Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(8.dp), height = 4.dp)
+            if (dur > 0) ProgressLine((pos * 100f / dur).coerceIn(0f, 100f), Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(8.dp), height = 4.dp)
         }
         Text(f.name, style = MaterialTheme.typography.bodySmall, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp))
         if (dur > 0) Text("${uk.jj.grabpro.edit.clockOf(dur - pos)} left", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 2.dp))
@@ -509,13 +516,13 @@ private fun rememberThumb(f: MediaFile): ImageBitmap? {
 
 @Composable
 private fun FileRow(
-    f: MediaFile, onOpen: () -> Unit, onDelete: () -> Unit, onRename: () -> Unit, onMoveToGallery: () -> Unit, onSeal: (() -> Unit)?,
+    f: MediaFile, changes: Int, message: (String) -> Unit, onOpen: () -> Unit, onDelete: () -> Unit, onRename: () -> Unit, onMoveToGallery: () -> Unit, onSeal: (() -> Unit)?,
     onEdit: (() -> Unit)?, onCollect: () -> Unit, onUncollect: (() -> Unit)?,
 ) {
     val ctx = LocalContext.current
     val thumb = rememberThumb(f)
     var menu by remember { mutableStateOf(false) }
-    val progress = remember(f.uri) { Prefs.playPosition(f.uri.toString()) to Prefs.playDuration(f.uri.toString()) }
+    val progress = remember(f.uri, changes) { Prefs.playPosition(f.uri.toString()) to Prefs.playDuration(f.uri.toString()) }
     ProCard(Modifier.fillMaxWidth(), onClick = onOpen, padding = PaddingValues(start = 10.dp, top = 10.dp, bottom = 10.dp, end = 2.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
@@ -533,7 +540,7 @@ private fun FileRow(
                 Icon(painterResource(R.drawable.ic_play), null, tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(16.dp))
             }
             if (progress.first > 0 && progress.second > 0) ProgressLine(
-                (progress.first.toFloat() / progress.second).coerceIn(0f, 1f), Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(5.dp), height = 3.dp,
+                (progress.first * 100f / progress.second).coerceIn(0f, 100f), Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(5.dp), height = 3.dp,
             )
         }
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
@@ -549,7 +556,7 @@ private fun FileRow(
                 if (onEdit != null) DropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Icon(painterResource(R.drawable.ic_cut), null) }, onClick = { menu = false; onEdit() })
                 DropdownMenuItem(text = { Text("Add to a collection") }, leadingIcon = { Icon(painterResource(R.drawable.ic_collection), null) }, onClick = { menu = false; onCollect() })
                 if (onUncollect != null) DropdownMenuItem(text = { Text("Remove from this collection") }, onClick = { menu = false; onUncollect() })
-                if (f.file == null) DropdownMenuItem(text = { Text("Open in another app") }, onClick = { menu = false; openElsewhere(ctx, f) })
+                if (f.file == null) DropdownMenuItem(text = { Text("Open in another app") }, onClick = { menu = false; openElsewhere(ctx, f, message) })
                 else DropdownMenuItem(text = { Text("Move to Gallery") }, onClick = { menu = false; onMoveToGallery() })
                 if (onSeal != null) DropdownMenuItem(text = { Text("Seal into the vault") }, onClick = { menu = false; onSeal() })
                 DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; onRename() })
@@ -570,24 +577,29 @@ private fun rename(ctx: Context, f: MediaFile, newName: String): Boolean {
         if (f.file != null) {
             val dest = File(f.file.parentFile, name)
             if (dest.exists()) false
-            else f.file.renameTo(dest).also { moved ->
-                // The player remembers its place by the file's address, which has just changed.
-                if (moved) {
-                    Prefs.setPlayPosition(Uri.fromFile(dest).toString(), Prefs.playPosition(f.uri.toString()), Prefs.playDuration(f.uri.toString()))
-                    Prefs.setPlayPosition(f.uri.toString(), 0)
-                    Shelves.moved(f.uri.toString(), Uri.fromFile(dest).toString())
-                }
-            }
+            // Everything that knows the file by its address is told the new one.
+            else f.file.renameTo(dest).also { moved -> if (moved) Library.moved(f.uri.toString(), Uri.fromFile(dest).toString(), name) }
         } else {
-            ctx.contentResolver.update(f.uri, ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, name) }, null, null) > 0
+            val done = ctx.contentResolver.update(f.uri, ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, name) }, null, null) > 0
+            if (done) Library.moved(f.uri.toString(), f.uri.toString(), name)
+            done
         }
     } catch (_: Exception) { false }
 }
 
-private fun openElsewhere(ctx: Context, f: MediaFile) {
-    val uri = if (f.file != null) androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f.file) else f.uri
-    val i = Intent(Intent.ACTION_VIEW).setDataAndType(uri, f.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    try { ctx.startActivity(i) } catch (_: ActivityNotFoundException) { }
+private fun openElsewhere(ctx: Context, f: MediaFile, message: (String) -> Unit) = openWith(ctx, f.uri, f.mime, message, choose = false)
+
+/**
+ * Opens a saved file in another app, asking which when [choose] is set. One of Grab Pro's private files is lent to
+ * that app, that file only.
+ */
+internal fun openWith(ctx: Context, uri: Uri, mime: String?, message: (String) -> Unit, choose: Boolean = true) {
+    try {
+        val shared = if (uri.scheme == "file") androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", File(uri.path ?: "")) else uri
+        val type = mime?.substringBefore(';')?.trim()?.lowercase()?.takeIf { it.contains('/') && !it.endsWith("/octet-stream") } ?: ctx.contentResolver.getType(shared) ?: "*/*"
+        val i = Intent(Intent.ACTION_VIEW).setDataAndType(shared, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        ctx.startActivity((if (choose) Intent.createChooser(i, "Open with") else i).apply { if (ctx !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+    } catch (_: ActivityNotFoundException) { message("No app on this phone can open that file") } catch (e: Exception) { message("That file couldn't be opened: ${e.message ?: "please try again"}") }
 }
 
 

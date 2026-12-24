@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -58,6 +59,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -110,11 +112,13 @@ class MainActivity : FragmentActivity() {
             // The walkthrough: once, the first time Grab Pro is opened from the launcher, and again from Settings › Help.
             var help by rememberSaveable { mutableStateOf(!Prefs.helpSeen.value && intent?.action == Intent.ACTION_MAIN) }
             val helpAgain by Tips.walkthrough.collectAsStateWithLifecycle()
+            // Remembers which screen was open while the lock screen takes its place.
+            val place = rememberSaveableStateHolder()
             GrabProTheme {
                 Box(Modifier.fillMaxSize()) {
                     // While locked, nothing of the app is drawn: only the lock screen.
                     if (locked) LockScreen()
-                    else GrabProApp(
+                    else place.SaveableStateProvider("app") { GrabProApp(
                         tabs = tabs,
                         requestedTab = requestedTab,
                         onThemeChanged = {
@@ -122,7 +126,7 @@ class MainActivity : FragmentActivity() {
                             App.applyTheme(this@MainActivity)
                             recreate()
                         },
-                    )
+                    ) }
                     if (opening) OpeningScreen(onFinished = { opening = false })
                     else if ((help || helpAgain) && !locked) HelpWalkthrough(onDone = { help = false; Tips.walkthrough.value = false; Prefs.helpSeen.value = true })
                     else if (offer && !locked) LockOffer(
@@ -151,8 +155,10 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
-        tabs.current.resume()
+        tabs.wake()
         Yt.checkDaily(applicationContext)
+        AdBlock.checkDaily(applicationContext)
+        YouTubeAds.checkDaily(applicationContext)
         // Carry on with anything that was queued or interrupted last time.
         if (DownloadStore.tasks.value.any { it.status == Status.QUEUED }) Downloads.kick(this)
     }
@@ -181,7 +187,7 @@ class MainActivity : FragmentActivity() {
         val url = try {
             val clipboard = getSystemService(ClipboardManager::class.java)
             clipboard?.primaryClipDescription?.timestamp?.let { Prefs.lastClipStamp = it }
-            clipboard?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.let { URL_RE.find(it)?.value }
+            clipboard?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.let(::linkIn)
         } catch (_: Exception) { null }
         if (url != null) DownloadStore.incomingUrl.value = url else DownloadStore.pasteAsk.value = true
     }
@@ -203,7 +209,7 @@ class MainActivity : FragmentActivity() {
             if (Build.VERSION.SDK_INT >= 31 && d.classificationStatus == ClipDescription.CLASSIFICATION_COMPLETE &&
                 d.getConfidenceScore(TextClassifier.TYPE_URL) < 0.5f) return   // Android says it is not a web address
             val text = clipboard.primaryClip?.getItemAt(0)?.text?.toString() ?: return
-            val url = URL_RE.find(text)?.value ?: return
+            val url = linkIn(text) ?: return
             DownloadStore.copiedUrl.value = url
         } catch (_: Exception) { /* clipboard not readable right now */ }
     }
@@ -217,6 +223,8 @@ class MainActivity : FragmentActivity() {
      */
     private fun handleIntent(intent: Intent?) {
         intent ?: return
+        // Opened from the recent apps list: Android hands over the last request again, which has been dealt with.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         when (intent.getStringExtra(EXTRA_TAB)) {
             "downloads" -> requestedTab.value = TAB_DOWNLOADS
             "files" -> requestedTab.value = TAB_FILES
@@ -228,15 +236,17 @@ class MainActivity : FragmentActivity() {
                 if (hasWindowFocus()) { pasteRequested = false; pasteFromClipboard() }
             }
             QuickWays.ACTION_PRIVATE -> {
-                tabs.open(null, private = true)
+                // Never leave a normal tab showing as if it were the private one asked for.
+                if (tabs.open(null, private = true) == null) AppLock.notes.value = "A private tab couldn't be opened: it needs a newer Android System WebView, or the tab limit is reached"
                 requestedTab.value = TAB_BROWSER
             }
             Intent.ACTION_SEND -> {
                 val text = intent.getStringExtra(Intent.EXTRA_TEXT)
-                val url = text?.let { URL_RE.find(it)?.value }
+                val url = linkIn(text)
                 if (url != null) { DownloadStore.incomingUrl.value = url; return }
                 val stream = streamOf(intent)
                 if (stream != null) DownloadStore.incomingFiles.value = listOf(stream)
+                else AppLock.notes.value = "There was no link or file in what you shared"
             }
             Intent.ACTION_SEND_MULTIPLE -> {
                 val list = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
@@ -245,7 +255,7 @@ class MainActivity : FragmentActivity() {
             }
             Intent.ACTION_PROCESS_TEXT -> {
                 val text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.trim() ?: return
-                val url = URL_RE.find(text)?.value
+                val url = linkIn(text)
                 if (url != null) DownloadStore.incomingUrl.value = url
                 else if (text.isNotBlank()) { tabs.current.load(text); requestedTab.value = TAB_BROWSER }
             }
@@ -259,7 +269,6 @@ class MainActivity : FragmentActivity() {
     companion object {
         @JvmStatic var openingOff = false
         const val EXTRA_TAB = "tab"
-        val URL_RE = Regex("""https?://\S+""")
     }
 }
 
@@ -351,8 +360,11 @@ fun GrabProApp(tabs: Tabs, requestedTab: MutableStateFlow<Int?>, onThemeChanged:
         val url = copied ?: return@LaunchedEffect
         DownloadStore.copiedUrl.value = null
         if (target != null) return@LaunchedEffect
-        val result = snack.showSnackbar("Download the link you copied? ${hostOf(url) ?: ""}", actionLabel = "Download", duration = SnackbarDuration.Long)
-        if (result == SnackbarResult.ActionPerformed) target = Target(url, userAgent = browser.userAgent)
+        // In its own right: clearing copiedUrl above ends this block, which would take the offer away with it.
+        scope.launch {
+            val result = snack.showSnackbar("Download the link you copied? ${hostOf(url) ?: ""}", actionLabel = "Download", duration = SnackbarDuration.Long)
+            if (result == SnackbarResult.ActionPerformed) target = Target(url, userAgent = browser.userAgent)
+        }
     }
 
     // Pop-ups and redirects the browser stopped: say so, and let the user open one if it was wanted.
@@ -376,7 +388,7 @@ fun GrabProApp(tabs: Tabs, requestedTab: MutableStateFlow<Int?>, onThemeChanged:
             )
             TAB_DOWNLOADS -> DownloadsScreen(padding, onPaste = { target = Target(it, userAgent = browser.userAgent) }, onOpenSettings = { tab = TAB_SETTINGS }, message = ::say)
             TAB_FILES -> FilesScreen(padding, message = ::say)
-            else -> SettingsScreen(padding, onClearBrowserData = { tabs.list.forEach { it.clearData() } }, onThemeChanged = onThemeChanged, message = ::say)
+            else -> SettingsScreen(padding, onClearBrowserData = { tabs.clearData() }, onThemeChanged = onThemeChanged, message = ::say)
         }
     }
 
@@ -415,7 +427,7 @@ fun GrabProApp(tabs: Tabs, requestedTab: MutableStateFlow<Int?>, onThemeChanged:
 
     if (wide) {
         // Tablets and unfolded phones: the destinations run down the left edge.
-        Scaffold(snackbarHost = { SnackbarHost(snack) }, contentWindowInsets = WindowInsets(0)) { outer ->
+        Scaffold(snackbarHost = { SnackbarHost(snack, Modifier.navigationBarsPadding()) }, contentWindowInsets = WindowInsets(0)) { outer ->
             Row(Modifier.fillMaxSize().padding(outer)) {
                 NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainerLow, header = {
                     Spacer(Modifier.height(8.dp))

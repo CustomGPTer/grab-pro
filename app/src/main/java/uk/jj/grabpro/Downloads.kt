@@ -7,6 +7,8 @@ import android.app.job.JobScheduler
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -14,7 +16,6 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.StatFs
 import android.util.Log
-import android.webkit.CookieManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.yausername.youtubedl_android.YoutubeDL
@@ -22,7 +23,12 @@ import com.yausername.youtubedl_android.YoutubeDLException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -49,6 +55,10 @@ object Downloads {
     private val main = Handler(Looper.getMainLooper())
     private val lock = Any()
     private var running = 0
+    /** Downloads whose work is under way or still winding down after a pause: not started again until it has ended. */
+    private val busy = HashSet<String>()
+    /** Android took away what was keeping downloads alive: nothing new starts until it, or you, start them again. */
+    private var held = false
     private var wake: PowerManager.WakeLock? = null
     private val lastNotify = AtomicLong(0)
     private val lastTick = ConcurrentHashMap<String, Long>()
@@ -64,9 +74,46 @@ object Downloads {
 
     fun init(ctx: Context) { app = ctx.applicationContext }
 
+    /** Downloads have something keeping them alive again. */
+    fun attach(h: Host) {
+        synchronized(lock) { held = false }
+        host = h
+        pump()
+    }
+
+    /** Android has ended what kept downloads alive. What was running goes back in the queue and waits there. */
+    fun detach(h: Host) {
+        synchronized(lock) { held = true }
+        if (host === h) host = null
+        park()
+    }
+
+    /**
+     * A download rule changed, or the phone's connection or charger did: stop what may no longer run, start what may.
+     */
+    fun rulesChanged(ctx: Context) {
+        when {
+            Net.downloadsAllowed -> if (DownloadStore.tasks.value.any { it.status == Status.QUEUED && it.startAt <= System.currentTimeMillis() }) kick(ctx)
+            DownloadStore.tasks.value.any { it.status == Status.RUNNING } -> park()
+            else -> Scheduler.arm(ctx)
+        }
+    }
+
+    /** Keeps downloads to the rules for as long as Grab Pro runs, not only at the moment each one starts. */
+    fun watchRules(ctx: Context) {
+        val c = ctx.applicationContext
+        scope.launch {
+            combine(listOf<Flow<Any>>(
+                Net.wifi, Net.charging, Prefs.wifiOnly.flow, Prefs.chargingOnly.flow, Prefs.vpnPause.flow,
+                Prefs.windowOn.flow, Prefs.windowStart.flow, Prefs.windowEnd.flow, Prefs.parallel.flow,
+            )) { it.toList() }.distinctUntilChanged().drop(1).collect { rulesChanged(c) }
+        }
+    }
+
     /** Make sure the queue is being worked through. Call after adding or re-queuing tasks. */
     fun kick(ctx: Context) {
         val c = ctx.applicationContext
+        synchronized(lock) { held = false }
         if (host != null) { main.post { pump() }; return }
         if (!DownloadStore.tasks.value.any { it.status == Status.QUEUED }) { Scheduler.arm(c); return }
         if (Build.VERSION.SDK_INT >= 34 && scheduleJob(c)) return
@@ -89,7 +136,7 @@ object Downloads {
             val info = JobInfo.Builder(JOB_ID, ComponentName(c, DownloadJob::class.java))
                 .setUserInitiated(true)
                 // With Wi-Fi only on, Android itself starts the job when Wi-Fi comes back, even with the app closed.
-                .setRequiredNetworkType(if (Prefs.wifiOnly.value) JobInfo.NETWORK_TYPE_UNMETERED else JobInfo.NETWORK_TYPE_ANY)
+                .apply { if (Prefs.wifiOnly.value) setRequiredNetwork(wifiRequest()) else setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY) }
                 .setEstimatedNetworkBytes(queued.sumOf { it.totalBytes.coerceAtLeast(50L * 1024 * 1024) }, 0)
                 .build()
             js.schedule(info) == JobScheduler.RESULT_SUCCESS
@@ -99,13 +146,26 @@ object Downloads {
         false
     }
 
+    /**
+     * The connection "Wi-Fi only" waits for: Wi-Fi or a cable, as [Net] sees it. Android's own "unmetered" isn't the
+     * same thing: a phone hotspot is Wi-Fi but metered, and a job asking for unmetered would wait on it for ever.
+     */
+    internal fun wifiRequest(): NetworkRequest = NetworkRequest.Builder()
+        .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        .addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+        .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+        .build()
+
     /** Starts waiting downloads up to the allowed number; lets the host go when nothing is left. Main thread only. */
     fun pump() {
         synchronized(lock) {
             val max = Prefs.parallel.value.coerceIn(1, 3)
-            while (running < max && Net.downloadsAllowed) {
-                val task = DownloadStore.claimNext() ?: break
+            while (running < max && !held && Net.downloadsAllowed) {
+                val task = DownloadStore.claimNext(busy) ?: break
                 running++
+                busy += task.id
                 scope.launch {
                     try {
                         run(task)
@@ -114,7 +174,9 @@ object Downloads {
                         DownloadStore.update(task.id, persist = true) { copy(status = Status.FAILED, error = e.message ?: e.toString(), speed = 0) }
                     } finally {
                         lastTick.remove(task.id)
-                        synchronized(lock) { running-- }
+                        // Told to stop just as it was starting again: back in the queue, never left saying it is running.
+                        DownloadStore.update(task.id, persist = true) { if (status == Status.RUNNING) copy(status = Status.QUEUED, phase = "", speed = 0) else this }
+                        synchronized(lock) { FileFetcher.forget(task.id); busy -= task.id; running-- }
                         main.post { pump() }
                     }
                 }
@@ -124,6 +186,8 @@ object Downloads {
                 releaseWake()
                 val had = host
                 host?.finished()
+                // Progress shown while nothing was keeping downloads alive has no one else to take it down.
+                NotificationManagerCompat.from(app).cancel(NOTIF_ID)
                 // Waiting only for Wi-Fi: leave a transfer job pending that Android starts when Wi-Fi is back.
                 if (had != null && Build.VERSION.SDK_INT >= 34 && Prefs.wifiOnly.value && !Net.wifi.value &&
                     DownloadStore.tasks.value.any { it.status == Status.QUEUED }) scheduleJob(app)
@@ -151,6 +215,7 @@ object Downloads {
 
     private fun run(task: Task) {
         val tmp = File(tmpRoot(app), task.id).apply { mkdirs() }
+        if (saveAgain(task, tmp)) return
         if (!roomFor(task, tmp)) return
         when (task.kind) {
             Kind.MEDIA -> runMedia(task, tmp)
@@ -161,10 +226,9 @@ object Downloads {
     /** Refuses to start when the phone is nearly full, rather than failing half way. */
     private fun roomFor(task: Task, dir: File): Boolean {
         val free = try { StatFs(dir.absolutePath).availableBytes } catch (_: Exception) { Long.MAX_VALUE }
-        // A video is fetched as picture and sound, then joined into a new file: room for both copies is needed
-        // (less whatever an earlier, paused run already saved).
-        val copies = if (task.kind == Kind.MEDIA) 2 else 1
-        val need = maxOf(200L * 1024 * 1024, task.totalBytes * copies + task.totalBytes / 10 - task.doneBytes.coerceAtLeast(0))
+        // A video is fetched as picture and sound, then joined into a new file, and any download is then copied to
+        // where it is kept: room for two copies is needed (less whatever an earlier, paused run already saved).
+        val need = maxOf(200L * 1024 * 1024, task.totalBytes * 2 + task.totalBytes / 10 - task.doneBytes.coerceAtLeast(0))
         if (free >= need) return true
         DownloadStore.update(task.id, persist = true) {
             copy(status = Status.FAILED, phase = "", speed = 0, error = "Not enough space: ${humanSize(free)} free, this needs about ${humanSize(need)}. Free some up, then tap Retry.")
@@ -195,11 +259,10 @@ object Downloads {
                 notifyThrottled()
             }
             if (gone(task.id)) { tmp.deleteRecursively(); return true }
-            DownloadStore.update(task.id) { copy(phase = "Saving", progress = 100f, speed = 0) }
             val base = if (task.fixedName != null) file.nameWithoutExtension
             else Library.templateName(task.title, task.site, Prefs.nameTemplate.value)
-            finish(task, file, "$base.${file.extension}", task.audioFormat != null)
-            tmp.deleteRecursively()
+            // The joined file is all that's needed now: its parts go first, so saving doesn't need room for a third copy.
+            save(task, tmp, file, "$base.${file.extension}", task.audioFormat != null) { listOf("np-video", "np-audio").forEach { File(tmp, it).deleteRecursively() } }
             return true
         } catch (_: FileFetcher.Stopped) {
             if (gone(task.id)) tmp.deleteRecursively()
@@ -209,9 +272,9 @@ object Downloads {
             if (stateOf(task.id) != Status.RUNNING) return true
             Log.w(App.TAG, "YouTube engine failed, trying yt-dlp: ${e.message}")
             npFailure[0] = Np.failure(e)
-            // Its part-files are no use to yt-dlp: free the space before the backup starts.
+            // Its part-files are no use to yt-dlp: free the space before the backup starts. They are all in folders of
+            // their own; the files beside them are yt-dlp's, from an earlier run, and are what lets it carry on.
             tmp.listFiles()?.filter { it.isDirectory && it.name.startsWith("np-") }?.forEach { it.deleteRecursively() }
-            tmp.listFiles()?.filter { it.isFile }?.forEach { it.delete() }
             DownloadStore.update(task.id) { copy(phase = "Trying the backup engine", progress = -1f, speed = 0) }
             return false
         }
@@ -229,7 +292,13 @@ object Downloads {
                 val (aria, cert) = Yt.aria(app)
                 val request = Yt.downloadRequest(task.copy(plain = plain), tmp, cookieFile, aria, cert)
                 Yt.engine {
-                    YoutubeDL.getInstance().execute(request, task.id, false) { progress, eta, line -> tick(task.id, progress, eta, line) }
+                    // Paused or cancelled while the engine was still being set up.
+                    if (stateOf(task.id) != Status.RUNNING) throw FileFetcher.Stopped()
+                    YoutubeDL.getInstance().execute(request, task.id, false) { progress, eta, line ->
+                        // A pause made before the engine's process existed had nothing to stop: stop it now.
+                        if (stateOf(task.id) != Status.RUNNING) stopWork(task.id)
+                        tick(task.id, progress, eta, line)
+                    }
                 }
                 if (gone(task.id)) { tmp.deleteRecursively(); return }
 
@@ -238,13 +307,14 @@ object Downloads {
                     ?.maxByOrNull { it.length() }
                     ?: throw IOException("The engine finished but produced no file.")
 
-                DownloadStore.update(task.id) { copy(phase = "Saving", progress = 100f, speed = 0) }
                 // The chosen name pattern, unless the user typed a name of their own.
                 val base = if (task.fixedName != null) file.nameWithoutExtension
                 else Library.templateName(task.title, task.site, Prefs.nameTemplate.value)
                 val name = "$base.${file.extension}"
-                finish(task, file, name, task.audioFormat != null)
-                tmp.deleteRecursively()
+                save(task, tmp, file, name, task.audioFormat != null)
+                return
+            } catch (_: FileFetcher.Stopped) {
+                if (gone(task.id)) tmp.deleteRecursively()
                 return
             } catch (_: YoutubeDL.CanceledException) {
                 // Stopped on purpose. Cancelled or removed: delete the partial file. Paused or parked: keep it to resume.
@@ -285,7 +355,7 @@ object Downloads {
 
     private fun runFile(task: Task, tmp: File) {
         val cookie = if (Prefs.useLogin.value || task.cookies) try {
-            (if (task.privateSession) Cookies.privateJar ?: CookieManager.getInstance() else CookieManager.getInstance()).getCookie(task.url)
+            Cookies.get(task.privateSession, task.url)
         } catch (_: Exception) { null } else null
         try {
             DownloadStore.update(task.id) { copy(phase = "Connecting") }
@@ -304,22 +374,60 @@ object Downloads {
                 notifyThrottled()
             }
             if (gone(task.id)) { tmp.deleteRecursively(); return }
-            DownloadStore.update(task.id) { copy(phase = "Saving", progress = 100f, speed = 0, mime = probe.mime ?: mime) }
+            DownloadStore.update(task.id) { copy(mime = probe.mime ?: mime) }
             val name = task.fixedName?.let { n -> if (n.contains('.')) n else "$n.${file.extension}" }?.let(::safeFileName) ?: file.name
-            finish(task.copy(mime = probe.mime ?: task.mime), file, name, false)
-            tmp.deleteRecursively()
+            save(task.copy(mime = probe.mime ?: task.mime), tmp, file, name, false)
         } catch (_: FileFetcher.Stopped) {
             if (gone(task.id)) tmp.deleteRecursively()
         } catch (e: Exception) {
             if (gone(task.id)) { tmp.deleteRecursively(); return }
             if (stateOf(task.id) != Status.RUNNING) return
             val msg = when {
-                e.message?.contains("ENOSPC") == true || e.message?.contains("No space") == true -> "Your phone is out of storage space. Free some up, then tap Retry."
+                outOfSpace(e) -> "Your phone is out of storage space. Free some up, then tap Retry."
                 e is java.net.UnknownHostException -> "Could not reach the site. Check your connection."
                 else -> e.message ?: "The download failed."
             }
             fail(task, msg, "Grab Pro ${BuildConfig.VERSION_NAME}\n${task.url}\n${e.stackTraceToString().take(3000)}", task.cookies)
         }
+    }
+
+    private fun outOfSpace(e: Throwable) = e.message?.contains("ENOSPC") == true || e.message?.contains("No space") == true
+
+    /** Beside a finished file while it is being saved: what it is and what it will be called. */
+    private const val READY = "ready.json"
+
+    /**
+     * Puts a finished download where it is kept. A save can fail (the phone fills up) or be cut short (the app is
+     * closed); a note left beside the file lets the next try save it without downloading it all again. [free] clears
+     * what is no longer needed once that note is written.
+     */
+    private fun save(task: Task, tmp: File, file: File, name: String, audio: Boolean, free: () -> Unit = {}) {
+        DownloadStore.update(task.id) { copy(phase = "Saving", progress = 100f, speed = 0) }
+        try {
+            File(tmp, READY).writeText(JSONObject().put("file", file.relativeTo(tmp).path).put("name", name).put("audio", audio).putOpt("mime", task.mime).toString())
+            free()
+            finish(task, file, name, audio)
+        } catch (e: Exception) {
+            Log.w(App.TAG, "save failed", e)
+            if (gone(task.id)) { tmp.deleteRecursively(); return }
+            fail(
+                task, (if (outOfSpace(e)) "Your phone is out of storage space. Free some up, then tap Retry." else "It downloaded, but couldn't be saved: ${e.message ?: "please try again"}. Tap Retry.") +
+                    " It won't be downloaded again.",
+                "Grab Pro ${BuildConfig.VERSION_NAME}\n${task.url}\n${e.stackTraceToString().take(3000)}", task.cookies,
+            )
+            return
+        }
+        tmp.deleteRecursively()
+    }
+
+    /** Saves a download that an earlier run finished fetching but couldn't save. False if there is none. */
+    private fun saveAgain(task: Task, tmp: File): Boolean {
+        val note = File(tmp, READY).takeIf { it.isFile } ?: return false
+        val o = try { JSONObject(note.readText()) } catch (_: Exception) { note.delete(); return false }
+        val file = File(tmp, o.optString("file"))
+        if (o.optString("name").isEmpty() || !file.isFile) { note.delete(); return false }
+        save(task.copy(mime = if (o.isNull("mime")) task.mime else o.optString("mime")), tmp, file, o.getString("name"), o.optBoolean("audio"))
+        return true
     }
 
     private fun finish(task: Task, file: File, name: String, audio: Boolean) {
@@ -332,6 +440,7 @@ object Downloads {
             post(task.id.hashCode(), resultNotification("Downloaded into the vault", if (Prefs.lockOn.value) "Sealed. Unlock Grab Pro to open it." else name, openAppIntent()))
             return
         }
+        val unsealed = Prefs.lockOn.value && Prefs.autoSeal.value
         val (uri, savedName, folder) = if (task.privateFile) {
             val (u, n) = Library.keepPrivate(app, file, name)
             Triple(u, n, "Private")
@@ -342,7 +451,7 @@ object Downloads {
         DownloadStore.update(task.id, persist = true) {
             copy(status = Status.DONE, progress = 100f, phase = "", speed = 0, outputUri = uri.toString(), outputName = savedName, folder = folder)
         }
-        post(task.id.hashCode(), resultNotification("Downloaded", savedName, openIntent(uri, savedName, task)))
+        post(task.id.hashCode(), resultNotification(if (unsealed) "Downloaded, but it couldn't go in the vault" else "Downloaded", if (unsealed) "Saved to $folder instead: $savedName" else savedName, openIntent(uri, savedName, task)))
     }
 
     private fun fail(task: Task, message: String, log: String, cookies: Boolean) {
@@ -391,6 +500,8 @@ object Downloads {
         val now = System.currentTimeMillis()
         if (now - lastNotify.get() >= 1000) {
             lastNotify.set(now)
+            // The time allowed for downloads can run out while one is going.
+            if (Prefs.windowOn.value && !Net.downloadsAllowed) { rulesChanged(app); return }
             host?.progress(progressNotification()) ?: post(NOTIF_ID, progressNotification())
         }
     }

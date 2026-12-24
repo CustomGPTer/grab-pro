@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        val started = System.currentTimeMillis()
         Prefs.init(this)
         AppLock.init(this)             // the app lock and vault key; locked straight away if the lock is on
         Places.init(this)              // shortcuts and history
@@ -58,6 +59,8 @@ class App : Application() {
             }
         })
 
+        Downloads.watchRules(this)     // Wi-Fi only, charging only and the rest are kept to while downloads run
+
         // Unpack the download engine off the main thread, then run the once-a-day update check.
         Yt.start(this) {
             YoutubeDL.getInstance().init(this)
@@ -68,6 +71,7 @@ class App : Application() {
         // Cookie hand-off files are deleted straight after use; clear any left behind by a crash.
         thread(isDaemon = true) {
             cacheDir.listFiles { f: File -> f.name.startsWith("ck-") }?.forEach { it.delete() }
+            VaultActions.cleanUp(this, started)
         }
     }
 

@@ -65,7 +65,6 @@ import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.UUID
-import android.webkit.CookieManager
 import androidx.compose.foundation.layout.navigationBarsPadding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -200,7 +199,8 @@ fun DownloadSheet(
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.navigationBarsPadding().padding(bottom = 16.dp)) {
+        // Scrolls when the screen (or what the keyboard leaves of it) is too short, so Download is always in reach.
+        Column(Modifier.navigationBarsPadding().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             val heading = when (val s = state) {
                 is SheetState.Video -> options.name ?: s.info.title
                 is SheetState.Playlist -> s.info.title
@@ -581,7 +581,7 @@ private suspend fun resolve(ctx: Context, t: Target, picked: Stream?, stage: (St
     /** A direct link that isn't a web page, video or sound: offered as a file download. */
     suspend fun asFile(url: String): SheetState.File? = withContext(Dispatchers.IO) {
         try {
-            val cookie = if (loginFirst) try { CookieManager.getInstance().getCookie(url) } catch (_: Exception) { null } else null
+            val cookie = if (loginFirst) Cookies.get(private, url) else null
             val p = FileFetcher.probe(url, FileFetcher.Headers(t.userAgent, t.url.takeIf { it != url }, cookie))
             val mime = p.mime?.lowercase() ?: ""
             if (mime.startsWith("text/html") || mime.startsWith("video/") || mime.startsWith("audio/") ||

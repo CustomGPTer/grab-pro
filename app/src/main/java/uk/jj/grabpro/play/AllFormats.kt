@@ -322,8 +322,8 @@ class AllFormatsPlayer(private val act: Activity, private val title: String, pri
 
     private fun onEvent(e: MediaPlayer.Event) {
         when (e.type) {
-            MediaPlayer.Event.Playing -> { buffering = false; spinner.visibility = View.GONE; playBtn.setImageResource(androidx.media3.ui.R.drawable.exo_icon_pause); playBtn.contentDescription = "Pause"; later() }
-            MediaPlayer.Event.Paused -> { playBtn.setImageResource(androidx.media3.ui.R.drawable.exo_icon_play); playBtn.contentDescription = "Play"; ui.removeCallbacks(hide) }
+            MediaPlayer.Event.Playing -> { root.keepScreenOn = true; buffering = false; spinner.visibility = View.GONE; playBtn.setImageResource(androidx.media3.ui.R.drawable.exo_icon_pause); playBtn.contentDescription = "Pause"; later() }
+            MediaPlayer.Event.Paused -> { root.keepScreenOn = false; playBtn.setImageResource(androidx.media3.ui.R.drawable.exo_icon_play); playBtn.contentDescription = "Play"; ui.removeCallbacks(hide) }
             MediaPlayer.Event.Buffering -> { buffering = e.buffering < 100f; spinner.visibility = if (buffering) View.VISIBLE else View.GONE }
             MediaPlayer.Event.TimeChanged -> { time = e.timeChanged; if (buffering) { buffering = false; spinner.visibility = View.GONE }; if (!dragging) { seek.progress = time.toInt(); timeText.text = clock(time) } }
             MediaPlayer.Event.LengthChanged -> { length = e.lengthChanged; seek.max = length.toInt().coerceAtLeast(1); lengthText.text = clock(length) }
@@ -351,7 +351,7 @@ class AllFormatsPlayer(private val act: Activity, private val title: String, pri
 
     private fun skip(by: Long) {
         val p = mp ?: return
-        val to = (p.time + by).coerceIn(0, if (length > 0) length - 1000 else Long.MAX_VALUE)
+        val to = (p.time + by).coerceIn(0, if (length > 0) (length - 1000).coerceAtLeast(0) else Long.MAX_VALUE)
         p.setTime(to, false); time = to; seek.progress = to.toInt(); timeText.text = clock(to); later()
     }
 

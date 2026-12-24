@@ -386,9 +386,19 @@ private fun BackupDialog(uri: android.net.Uri, making: Boolean, onDone: (String)
     var again by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    // Stopping here leaves the empty file Android made when its place was picked: take it away again, if it is empty.
+    fun cancel() {
+        if (making) kotlin.concurrent.thread {
+            try {
+                val size = ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else -1L } ?: -1L
+                if (size == 0L) android.provider.DocumentsContract.deleteDocument(ctx.contentResolver, uri)
+            } catch (_: Exception) { }
+        }
+        onDone("")
+    }
     val ok = if (making) pw.length >= Backup.MIN_PASSWORD && pw == again else pw.isNotEmpty()
     AlertDialog(
-        onDismissRequest = { if (!busy) onDone("") },
+        onDismissRequest = { if (!busy) cancel() },
         icon = { Icon(painterResource(if (making) R.drawable.ic_backup else R.drawable.ic_restore), null, tint = MaterialTheme.colorScheme.primary) },
         title = { Text(if (making) "Lock the backup" else "Open the backup") },
         text = {
@@ -438,7 +448,7 @@ private fun BackupDialog(uri: android.net.Uri, making: Boolean, onDone: (String)
                 }
             }) { Text(if (making) "Save" else "Restore") }
         },
-        dismissButton = { TextButton(enabled = !busy, onClick = { onDone("") }) { Text("Cancel") } },
+        dismissButton = { TextButton(enabled = !busy, onClick = { cancel() }) { Text("Cancel") } },
     )
 }
 

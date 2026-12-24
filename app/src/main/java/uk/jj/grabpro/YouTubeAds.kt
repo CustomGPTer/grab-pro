@@ -53,11 +53,17 @@ object YouTubeAds {
         } catch (e: Exception) {
             Log.w(App.TAG, "advert rules: ${e.message}")
         }
+        checkDaily(ctx)
+    }
+
+    /** At start, and each time Grab Pro comes to the front: Android can keep it alive for days. */
+    fun checkDaily(ctx: Context) {
+        if (System.currentTimeMillis() - Prefs.lastRulesCheck < DAY) return
         thread(name = "advert-rules", isDaemon = true) {
             try {
-                if (System.currentTimeMillis() - Prefs.lastRulesCheck >= DAY) refresh(ctx)
+                refresh(ctx)
             } catch (e: Exception) {
-                Log.w(App.TAG, "advert rules update: ${e.message}")   // no connection: try again next start
+                Log.w(App.TAG, "advert rules update: ${e.message}")   // no connection: try again next time
             }
         }
     }
@@ -76,7 +82,8 @@ object YouTubeAds {
     internal fun newer(candidate: JSONObject?, base: JSONObject?): Boolean =
         candidate != null && (base == null || candidate.optInt("rev") >= base.optInt("rev"))
 
-    private fun refresh(ctx: Context) {
+    @Synchronized private fun refresh(ctx: Context) {
+        if (System.currentTimeMillis() - Prefs.lastRulesCheck < DAY) return
         val c = URL(RULES_URL).openConnection() as HttpURLConnection
         try {
             c.connectTimeout = 10_000

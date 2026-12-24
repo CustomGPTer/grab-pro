@@ -60,6 +60,24 @@ object Library {
         return safeName(name) ?: t
     }
 
+    /**
+     * The type a file is saved as. Android files things by type and refuses one that doesn't suit the folder
+     * ("binary/octet-stream" in Pictures), or adds an ending of its own when type and name disagree. So the name's own
+     * type comes first; what the server said is only used for a name with no ending, and only where it fits.
+     */
+    internal fun mimeFor(name: String, shelf: Shelf, stated: String?, byExt: (String) -> String? = { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }): String {
+        val major = when (shelf) { Shelf.AUDIO -> "audio"; Shelf.VIDEO -> "video"; Shelf.IMAGE -> "image"; Shelf.FILE -> null }
+        fun fits(m: String?) = m != null && (major == null || m.startsWith("$major/"))
+        val e = ext(name)
+        val own = if (e.isEmpty()) null else byExt(e)
+        if (fits(own)) return own!!
+        val said = stated?.substringBefore(';')?.trim()?.lowercase()?.takeIf { it.contains('/') && !it.endsWith("/octet-stream") }
+        if (e.isEmpty() && fits(said)) return said!!
+        // A type Android doesn't know leaves the name alone, and still suits the folder.
+        if (major != null && e.isNotEmpty()) return "$major/$e"
+        return when (shelf) { Shelf.AUDIO -> "audio/mpeg"; Shelf.VIDEO -> "video/mp4"; Shelf.IMAGE -> "image/jpeg"; Shelf.FILE -> "application/octet-stream" }
+    }
+
     /** Moves a finished file into the private folder, never overwriting an existing one. */
     fun keepPrivate(ctx: Context, file: File, name: String = file.name): Pair<Uri, String> {
         val dir = privateDir(ctx)
@@ -67,7 +85,9 @@ object Library {
         var n = 1
         while (dest.exists()) dest = File(dir, "${name.substringBeforeLast('.')} ($n).${name.substringAfterLast('.', "bin")}").also { n++ }
         if (!file.renameTo(dest)) {             // different storage volume: copy, then remove the original
-            file.inputStream().use { input -> dest.outputStream().use { input.copyTo(it, 1 shl 16) } }
+            try {
+                file.inputStream().use { input -> dest.outputStream().use { input.copyTo(it, 1 shl 16) } }
+            } catch (e: Exception) { dest.delete(); throw e }       // never leave half a file in the folder
             file.delete()
         }
         return Uri.fromFile(dest) to dest.name
@@ -103,9 +123,7 @@ object Library {
             Shelf.IMAGE -> MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
             Shelf.FILE -> MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         }
-        val mime = mimeIn?.takeIf { it.contains('/') && !it.startsWith("application/octet") }
-            ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext(name))
-            ?: when (shelf) { Shelf.AUDIO -> "audio/mpeg"; Shelf.VIDEO -> "video/mp4"; Shelf.IMAGE -> "image/jpeg"; Shelf.FILE -> "application/octet-stream" }
+        val mime = mimeFor(name, shelf, mimeIn)
         val path = "${shelf.dir}/$FOLDER" + (sub?.let { "/$it" } ?: "")
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
@@ -134,7 +152,7 @@ object Library {
         var dir = DocumentFile.fromTreeUri(ctx, tree) ?: throw IOException("folder gone")
         if (!dir.canWrite()) throw IOException("no permission")
         if (sub != null) dir = dir.findFile(sub)?.takeIf { it.isDirectory } ?: dir.createDirectory(sub) ?: throw IOException("could not make $sub")
-        val mime = mimeIn?.takeIf { it.contains('/') } ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext(name)) ?: "application/octet-stream"
+        val mime = mimeFor(name, Shelf.FILE, mimeIn)
         // The file picker adds its own " (1)" when a name is taken.
         val doc = dir.createFile(mime, name) ?: throw IOException("could not create $name")
         try {
@@ -151,7 +169,18 @@ object Library {
 
     /** Takes a file out of the private folder and puts it in the standard folders. */
     fun moveToGallery(ctx: Context, file: File) {
-        publish(ctx, file, file.name, shelfFor(file.name, Kind.FILE))
+        val from = Uri.fromFile(file).toString()
+        val s = publish(ctx, file, file.name, shelfFor(file.name, Kind.FILE))
+        moved(from, s.uri.toString(), s.name, s.folder)
+    }
+
+    /** A file's address or name changed: its download, its collections and where the player left off all follow it. */
+    fun moved(from: String, to: String, name: String, folder: String? = null) {
+        DownloadStore.relocate(from, to, name, folder)
+        if (from == to) return
+        Shelves.moved(from, to)
+        val at = Prefs.playPosition(from)
+        if (at > 0) { Prefs.setPlayPosition(to, at, Prefs.playDuration(from)); Prefs.setPlayPosition(from, 0) }
     }
 
     /** Copies a file shared into Grab Pro from another app into Grab Pro's folders. */

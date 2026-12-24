@@ -31,11 +31,16 @@ object Scheduler {
         return c.timeInMillis
     }
 
-    /** Sets (or clears) the alarm to match the queue. Call whenever scheduled tasks are added, started or removed. */
-    fun arm(ctx: Context) {
+    /**
+     * Sets (or clears) the alarm to match the queue. Call whenever scheduled tasks are added, started or removed.
+     * [missed] = also wake up for a download whose set time has already gone by.
+     */
+    fun arm(ctx: Context, missed: Boolean = false) {
         val alarms = ctx.getSystemService(AlarmManager::class.java) ?: return
         val waiting = DownloadStore.tasks.value.any { it.status == Status.QUEUED }
-        val at = listOfNotNull(DownloadStore.nextScheduled(), if (waiting) nextWindowStart() else null).minOrNull()
+        val now = System.currentTimeMillis()
+        val overdue = missed && DownloadStore.tasks.value.any { it.status == Status.QUEUED && it.startAt in 1..now }
+        val at = listOfNotNull(DownloadStore.nextScheduled(), if (waiting) nextWindowStart() else null, if (overdue) now + 60_000 else null).minOrNull()
         try {
             if (at == null) { alarms.cancel(intent(ctx)); return }
             if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms())
@@ -52,5 +57,17 @@ class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         // Whatever is now due starts, and the alarm is armed again for anything still to come.
         Downloads.kick(context)
+    }
+}
+
+/**
+ * Android forgets every alarm when the phone restarts, and may when an app is updated. Sets
+ * Grab Pro's again, so a download set to start later still does. One whose time passed while the phone was off
+ * starts a minute later.
+ */
+class RestartReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        if (intent?.action !in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED)) return
+        Scheduler.arm(context, missed = true)
     }
 }

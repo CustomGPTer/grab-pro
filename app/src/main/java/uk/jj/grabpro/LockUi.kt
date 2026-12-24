@@ -10,12 +10,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -54,11 +56,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -125,60 +129,77 @@ fun LockScreen() {
     Box(
         Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF2B0A13), Color(0xFF0A0A0D), Color(0xFF0A0A0D)))),
     ) {
-        Column(
-            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 28.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Spacer(Modifier.height(56.dp))
-            LockMark()
-            Spacer(Modifier.height(18.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Grab", color = Color.White, style = MaterialTheme.typography.headlineMedium)
-                Spacer(Modifier.width(8.dp)); ProBadge()
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                if (waiting) "Try again in ${uk.jj.grabpro.secure.Guard.describe(waitUntil - now)}" else "Enter your ${AppLock.word}",
-                color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium,
-            )
-            Spacer(Modifier.height(26.dp))
+        BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 28.dp)) {
+            // On a short screen (sideways, split in two, large display size) everything is smaller, the pad goes beside
+            // the dots where there's room, and the lot scrolls, so no key is ever out of reach.
+            val short = maxHeight < 700.dp
+            val beside = short && !password && maxWidth > maxHeight && maxWidth >= 480.dp
+            val room = maxHeight
 
-            if (password) {
-                OutlinedTextField(
-                    value = pin, onValueChange = { if (!waiting) { pin = it; note = "" } }, singleLine = true, enabled = !waiting && !checking,
-                    visualTransformation = PasswordVisualTransformation(), placeholder = { Text("Password") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { if (pin.isNotEmpty()) tryPin(pin) }),
-                    shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().offset(x = shake.value.dp),
-                )
-                Spacer(Modifier.height(16.dp))
-                PrimaryButton(if (checking) "Checking…" else "Unlock", Modifier.fillMaxWidth(), icon = R.drawable.ic_lock, enabled = pin.isNotEmpty() && !waiting && !checking) { tryPin(pin) }
-            } else {
-                Row(Modifier.offset(x = shake.value.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    repeat(len) { i ->
-                        Box(
-                            Modifier.size(14.dp).clip(CircleShape)
-                                .background(if (i < pin.length) Brand.Gold else Color.Transparent)
-                                .border(1.5.dp, if (i < pin.length) Brand.Gold else Color.White.copy(alpha = 0.4f), CircleShape),
+            val head: @Composable () -> Unit = {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (!short) { Spacer(Modifier.height(56.dp)); LockMark() }
+                    Spacer(Modifier.height(18.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Grab", color = Color.White, style = MaterialTheme.typography.headlineMedium)
+                        Spacer(Modifier.width(8.dp)); ProBadge()
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        if (waiting) "Try again in ${uk.jj.grabpro.secure.Guard.describe(waitUntil - now)}" else "Enter your ${AppLock.word}",
+                        color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Spacer(Modifier.height(if (short) 14.dp else 26.dp))
+
+                    if (password) {
+                        OutlinedTextField(
+                            value = pin, onValueChange = { if (!waiting) { pin = it; note = "" } }, singleLine = true, enabled = !waiting && !checking,
+                            visualTransformation = PasswordVisualTransformation(), placeholder = { Text(AppLock.word.replaceFirstChar(Char::uppercase)) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { if (pin.isNotEmpty()) tryPin(pin) }),
+                            shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().offset(x = shake.value.dp),
                         )
+                        Spacer(Modifier.height(16.dp))
+                        PrimaryButton(if (checking) "Checking…" else "Unlock", Modifier.fillMaxWidth(), icon = R.drawable.ic_lock, enabled = pin.isNotEmpty() && !waiting && !checking) { tryPin(pin) }
+                    } else {
+                        Row(Modifier.offset(x = shake.value.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            repeat(len) { i ->
+                                Box(
+                                    Modifier.size(14.dp).clip(CircleShape)
+                                        .background(if (i < pin.length) Brand.Gold else Color.Transparent)
+                                        .border(1.5.dp, if (i < pin.length) Brand.Gold else Color.White.copy(alpha = 0.4f), CircleShape),
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(if (short) 6.dp else 14.dp))
+                    Box(Modifier.heightIn(min = 44.dp), contentAlignment = Alignment.Center) {
+                        if (checking) CircularProgressIndicator(Modifier.size(22.dp), color = Brand.Gold, strokeWidth = 2.dp)
+                        else if (note.isNotEmpty()) Text(note, color = Color(0xFFFF8A9A), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                     }
                 }
             }
-            Spacer(Modifier.height(14.dp))
-            Box(Modifier.height(44.dp), contentAlignment = Alignment.Center) {
-                if (checking) CircularProgressIndicator(Modifier.size(22.dp), color = Brand.Gold, strokeWidth = 2.dp)
-                else if (note.isNotEmpty()) Text(note, color = Color(0xFFFF8A9A), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+            val foot: @Composable () -> Unit = {
+                if (!password) PinPad(
+                    enabled = !waiting && !checking, key = if (short) 58.dp else 72.dp,
+                    fingerprint = if (bio && act != null) ({ AppLock.askBiometric(act, { note = it }) {} }) else null,
+                    onDigit = { d -> if (pin.length < len) { pin += d; note = ""; if (pin.length == len) tryPin(pin) } },
+                    onDelete = { pin = pin.dropLast(1) },
+                ) else if (bio && act != null) {
+                    SoftButton("Use fingerprint", icon = R.drawable.ic_lock, tint = Brand.Gold) { AppLock.askBiometric(act, { note = it }) {} }
+                }
             }
-            Spacer(Modifier.weight(1f))
-            if (!password) PinPad(
-                enabled = !waiting && !checking,
-                fingerprint = if (bio && act != null) ({ AppLock.askBiometric(act, { note = it }) {} }) else null,
-                onDigit = { d -> if (pin.length < len) { pin += d; note = ""; if (pin.length == len) tryPin(pin) } },
-                onDelete = { pin = pin.dropLast(1) },
-            ) else if (bio && act != null) {
-                SoftButton("Use fingerprint", icon = R.drawable.ic_lock, tint = Brand.Gold) { AppLock.askBiometric(act, { note = it }) {} }
+
+            if (beside) Row(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = room), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { head() }
+                Box(Modifier.weight(1f).padding(vertical = 8.dp), contentAlignment = Alignment.Center) { foot() }
+            } else Column(
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = room),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                head()
+                Box(Modifier.padding(bottom = if (short) 12.dp else 28.dp)) { foot() }
             }
-            Spacer(Modifier.height(28.dp))
         }
     }
 
@@ -205,29 +226,29 @@ private fun LockMark() {
 
 /** A big, round-keyed number pad. */
 @Composable
-private fun PinPad(enabled: Boolean, fingerprint: (() -> Unit)?, onDigit: (Char) -> Unit, onDelete: () -> Unit) {
+private fun PinPad(enabled: Boolean, key: Dp, fingerprint: (() -> Unit)?, onDigit: (Char) -> Unit, onDelete: () -> Unit) {
     val rows = listOf("123", "456", "789")
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(if (key < 72.dp) 8.dp else 14.dp)) {
         rows.forEach { r ->
-            Row(horizontalArrangement = Arrangement.spacedBy(26.dp)) { r.forEach { d -> Key(d.toString(), enabled) { onDigit(d) } } }
+            Row(horizontalArrangement = Arrangement.spacedBy(26.dp)) { r.forEach { d -> Key(d.toString(), enabled, key) { onDigit(d) } } }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(26.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (fingerprint != null) Key(null, enabled, icon = R.drawable.ic_lock, onClick = fingerprint) else Spacer(Modifier.size(72.dp))
-            Key("0", enabled) { onDigit('0') }
-            Key(null, enabled, icon = R.drawable.ic_back, onClick = onDelete)
+            if (fingerprint != null) Key(null, enabled, key, icon = R.drawable.ic_lock, what = "Use fingerprint", onClick = fingerprint) else Spacer(Modifier.size(key))
+            Key("0", enabled, key) { onDigit('0') }
+            Key(null, enabled, key, icon = R.drawable.ic_back, what = "Delete", onClick = onDelete)
         }
     }
 }
 
 @Composable
-private fun Key(label: String?, enabled: Boolean, icon: Int? = null, onClick: () -> Unit) {
+private fun Key(label: String?, enabled: Boolean, size: Dp, icon: Int? = null, what: String? = null, onClick: () -> Unit) {
     Box(
-        Modifier.size(72.dp).clip(CircleShape).background(if (label != null) Color.White.copy(alpha = 0.08f) else Color.Transparent)
-            .clickable(enabled = enabled, onClick = onClick),
+        Modifier.size(size).clip(CircleShape).background(if (label != null) Color.White.copy(alpha = 0.08f) else Color.Transparent)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         if (label != null) Text(label, color = Color.White.copy(alpha = if (enabled) 1f else 0.35f), fontSize = 28.sp, fontFamily = Manrope, fontWeight = FontWeight.SemiBold)
-        else if (icon != null) Icon(painterResource(icon), null, tint = Color.White.copy(alpha = if (enabled) 0.85f else 0.3f), modifier = Modifier.size(24.dp))
+        else if (icon != null) Icon(painterResource(icon), what, tint = Color.White.copy(alpha = if (enabled) 0.85f else 0.3f), modifier = Modifier.size(24.dp))
     }
 }
 
@@ -356,7 +377,7 @@ private fun StrengthBox(r: StrengthMeter.Reading) {
 @Composable
 fun LockOffer(onSetUp: () -> Unit, onLater: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onLater, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.navigationBarsPadding().padding(horizontal = 24.dp).padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             LockMark()
             Spacer(Modifier.height(10.dp))
             Text("Keep Grab Pro private?", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)

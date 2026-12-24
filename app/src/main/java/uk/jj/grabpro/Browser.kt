@@ -96,6 +96,11 @@ class Browser(private val activity: ComponentActivity, startUrl: String?, privat
         .replace(Regex("""\([^)]*Android[^)]*\)"""), "(X11; Linux x86_64)")
         .replace(" Mobile", "")
 
+    private var startedPage = ""                           // the page whose title is being shown or waited for
+
+    /** The web page's own process has ended (it crashed, or Android needed the memory): this web view is finished. */
+    var onGone: (() -> Unit)? = null
+
     /** A direct media link was tapped in the page. */
     var onDirectDownload: ((Target) -> Unit)? = null
 
@@ -117,7 +122,7 @@ class Browser(private val activity: ComponentActivity, startUrl: String?, privat
     } catch (_: Throwable) { false }
     private var adScript: ScriptHandler? = null            // the YouTube advert script, while it is installed
     private var guardScript: ScriptHandler? = null         // the fingerprint guard, while it is installed
-    private val upgraded = HashSet<String>()               // https addresses that were typed or linked as http
+    private val upgraded = HashSet<String>()               // https addresses that were typed or linked as http (see [same])
     private val insecureOk = HashSet<String>()             // sites the user chose to open without HTTPS this session
     private var cosmeticSent = false                       // the advert-box style sheet is in this page already
 
@@ -199,9 +204,11 @@ class Browser(private val activity: ComponentActivity, startUrl: String?, privat
         val host = hostOf(u)
         if (!Prefs.httpsOnly.value || !strictFor(host) || host in insecureOk || isLocal(host)) return u
         val https = "https://" + u.removePrefix("http://")
-        synchronized(upgraded) { upgraded += https }
+        synchronized(upgraded) { upgraded += same(https) }
         return https
     }
+
+    private fun wasUpgraded(u: String): Boolean = synchronized(upgraded) { same(u) in upgraded }
 
     private fun isLocal(host: String?): Boolean =
         host == null || host == "localhost" || host.endsWith(".local") || host.matches(Regex("""^(10|127|192\.168|172\.(1[6-9]|2\d|3[01]))\..*"""))
@@ -281,6 +288,9 @@ class Browser(private val activity: ComponentActivity, startUrl: String?, privat
         else if (webView.canGoForward()) webView.goForward()
     }
 
+    /** Is there anywhere for Forward to go? */
+    fun canForward(): Boolean = if (home.value) url.value.isNotBlank() else webView.canGoForward()
+
     fun reload() = webView.reload()
 
     /** Shows Grab's home page. The web page stays loaded underneath, with anything playing stopped. */
@@ -348,7 +358,12 @@ class Browser(private val activity: ComponentActivity, startUrl: String?, privat
         webView.onPause()
     }
 
-    fun resume() { if (!destroyed && !home.value) webView.onResume() }
+    fun resume() {
+        if (destroyed) return
+        // A site's protection may have been changed from another tab since this one was last shown.
+        installYouTube(webView); installGuard(webView)
+        if (!home.value) webView.onResume()
+    }
 
     fun destroy() {
         if (destroyed) return
@@ -375,6 +390,9 @@ class Browser(private val activity: ComponentActivity, startUrl: String?, privat
         clearHistoryWhenLoaded = true
         webView.loadUrl("about:blank")
         url.value = ""
+        title.value = ""
+        icon.value = null
+        startedPage = ""
         home.value = true
     }
 
@@ -587,7 +605,16 @@ class Browser(private val activity: ComponentActivity, startUrl: String?, privat
             synchronized(blockedLog) { blockedLog.clear() }
             videos.value = 0
             clearPlayback()
+            // A new page has a name and icon of its own, or none: never the last page's.
+            if (u != startedPage) { startedPage = u.orEmpty(); title.value = ""; icon.value = null }
             setPage(u)
+        }
+
+        // Without this, one page's fault (or Android taking its memory back) would close Grab Pro, downloads and all.
+        override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+            Log.w(App.TAG, "web page process gone, crashed: ${detail.didCrash()}")
+            onGone?.invoke() ?: destroy()
+            return true
         }
 
         // Fires for every address change, including ones a single-page site makes without reloading.
@@ -602,15 +629,14 @@ class Browser(private val activity: ComponentActivity, startUrl: String?, privat
             handler.cancel()                                  // never accept a broken certificate
             val u = error.url ?: return
             // The secure version HTTPS-only asked for has a broken certificate: offer the plain one instead.
-            if (synchronized(upgraded) { u in upgraded }) insecureOffer.value = "http://" + u.removePrefix("https://")
+            if (wasUpgraded(u)) insecureOffer.value = "http://" + u.removePrefix("https://")
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
             if (!request.isForMainFrame) return
             val u = request.url.toString()
             // An address made secure by HTTPS-only failed: offer the plain one.
-            val wasUpgraded = synchronized(upgraded) { u in upgraded }
-            if (wasUpgraded) insecureOffer.value = "http://" + u.removePrefix("https://")
+            if (wasUpgraded(u)) insecureOffer.value = "http://" + u.removePrefix("https://")
         }
 
         override fun onPageFinished(view: WebView, u: String?) {
@@ -632,8 +658,14 @@ class Browser(private val activity: ComponentActivity, startUrl: String?, privat
             if (scheme != "http" && scheme != "https") return true
             // HTTPS-only: follow a plain-http link to its secure version.
             if (request.isForMainFrame && scheme == "http") {
-                val safe = secure(request.url.toString())
-                if (safe != request.url.toString()) { view.loadUrl(safe); return true }
+                val asked = request.url.toString()
+                val before = wasUpgraded("https://" + asked.removePrefix("http://"))
+                val safe = secure(asked)
+                if (safe != asked) {
+                    // The secure address has just sent us back to the plain one: asking again would go round for ever.
+                    if (request.isRedirect && before) insecureOffer.value = asked else view.loadUrl(safe)
+                    return true
+                }
             }
             // Stop the page being dragged off to a known ad / tracker host.
             if (request.isForMainFrame && AdBlock.shouldBlock(request.url.host, pageHost)) {
@@ -697,6 +729,7 @@ class Browser(private val activity: ComponentActivity, startUrl: String?, privat
                 }
                 override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean { take(r.url.toString()); return true }
                 override fun onPageStarted(v: WebView, u: String?, favicon: Bitmap?) = take(u)
+                override fun onRenderProcessGone(v: WebView, d: android.webkit.RenderProcessGoneDetail): Boolean { done = true; v.destroy(); return true }
             }
             transport.webView = probe
             resultMsg.sendToTarget()
@@ -732,7 +765,7 @@ class Browser(private val activity: ComponentActivity, startUrl: String?, privat
         private val GUARD = """
 (function(){try{
 var R=__RELAXED__,h=location.hostname.split('.'),b=h.slice(-2).join('.'),b3=h.slice(-3).join('.');
-if(R.indexOf(b)>=0||R.indexOf(b3)>=0)return;
+if(R.indexOf(b)>=0||R.indexOf(b3)>=0||R.indexOf(location.hostname)>=0)return;
 var d=Object.defineProperty,n=Navigator.prototype;
 function g(o,k,v){try{d(o,k,{get:function(){return v},configurable:true})}catch(e){}}
 g(n,'hardwareConcurrency',4);g(n,'deviceMemory',4);g(n,'globalPrivacyControl',true);
@@ -828,6 +861,15 @@ o.frames.push(String(f.src).slice(0,120)+' size '+Math.round(r.width)+'x'+Math.r
 try{var g=window.__grabAds;if(g)o.ads={rev:g.rev,early:g.early,state:g.state(),log:g.log}}catch(e){}
 return JSON.stringify(o)})()
 """.trimIndent()
+
+        /** One spelling for addresses that mean the same page: "https://Example.com" and "https://example.com/". */
+        internal fun same(u: String): String {
+            val scheme = u.substringBefore("://", "")
+            val rest = u.substringAfter("://").substringBefore('#')
+            val end = rest.indexOfFirst { it == '/' || it == '?' }.let { if (it < 0) rest.length else it }
+            val path = rest.substring(end)
+            return scheme.lowercase() + "://" + rest.substring(0, end).lowercase() + if (path.startsWith("/")) path else "/$path"
+        }
 
         /** Turns whatever was typed into an address: a full URL, a bare host, or a web search. */
         fun normalise(input: String): String {

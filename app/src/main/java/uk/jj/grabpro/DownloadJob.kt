@@ -18,8 +18,7 @@ class DownloadJob : JobService(), Downloads.Host {
     override fun onStartJob(p: JobParameters): Boolean {
         params = p
         setNotification(p, Downloads.NOTIF_ID, Downloads.progressNotification(), JOB_END_NOTIFICATION_POLICY_REMOVE)
-        Downloads.host = this
-        Downloads.pump()
+        Downloads.attach(this)
         return true
     }
 
@@ -36,9 +35,9 @@ class DownloadJob : JobService(), Downloads.Host {
 
     /** Android stopped the job (the user stopped it from the notification shade, or the system needed to). */
     override fun onStopJob(p: JobParameters): Boolean {
-        if (Downloads.host === this) Downloads.host = null
         params = null
-        Downloads.park()
+        // What was running waits in the queue: Android runs this job again when it can (the connection is back, say).
+        Downloads.detach(this)
         // Ask to be run again unless the user stopped it themselves.
         return Build.VERSION.SDK_INT < 34 || p.stopReason != JobParameters.STOP_REASON_USER
     }

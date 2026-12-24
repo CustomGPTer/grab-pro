@@ -92,6 +92,13 @@
 
         <!-- Fires when a download set for later, or the download window, is due. -->
         <receiver android:name=".AlarmReceiver" android:exported="false" />
+        <!-- Sets those alarms again after the phone restarts or Grab Pro is updated, as Android forgets them. -->
+        <receiver android:name=".RestartReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <receiver android:name=".PasteWidget" android:exported="false" android:label="Grab Pro: grab link">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
@@ -116,6 +123,7 @@
             android:name=".edit.EditorActivity"
             android:exported="false"
             android:theme="@style/Theme.GrabPro"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection"
             android:windowSoftInputMode="adjustResize" />
 
         <service

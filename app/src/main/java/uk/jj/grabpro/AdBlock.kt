@@ -46,9 +46,18 @@ object AdBlock {
             } catch (e: Exception) {
                 Log.w(App.TAG, "blocklist load failed", e)
             }
-            if (Prefs.filtersAuto.value && System.currentTimeMillis() - Prefs.lastFiltersCheck >= DAY) {
-                try { refresh(ctx) } catch (e: Exception) { Log.w(App.TAG, "blocklist refresh: ${e.message}") }
-            }
+            loaded = true
+            if (due()) try { refresh(ctx) } catch (e: Exception) { Log.w(App.TAG, "blocklist refresh: ${e.message}") }
+        }
+    }
+
+    @Volatile private var loaded = false
+    private fun due() = Prefs.filtersAuto.value && System.currentTimeMillis() - Prefs.lastFiltersCheck >= DAY
+
+    /** Called each time Grab Pro comes to the front: Android can keep it alive for days, and "daily" has to hold then too. */
+    fun checkDaily(ctx: Context) {
+        if (loaded && due()) thread(name = "adblock-refresh", isDaemon = true) {
+            try { if (due()) refresh(ctx) } catch (e: Exception) { Log.w(App.TAG, "blocklist refresh: ${e.message}") }
         }
     }
 
@@ -198,7 +207,7 @@ object AdBlock {
      * so nothing large is downloaded when nothing has changed. Every list must read back cleanly before
      * any of them replaces the ones in use.
      */
-    fun refresh(ctx: Context): String {
+    @Synchronized fun refresh(ctx: Context): String {
         val version = String(get(BASE + "version.txt"), Charsets.UTF_8).trim()
         Prefs.lastFiltersCheck = System.currentTimeMillis()
         if (version.isBlank() || version.length > 40) return "Couldn't read the blocking lists' version"

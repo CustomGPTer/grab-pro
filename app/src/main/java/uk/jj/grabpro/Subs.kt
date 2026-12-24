@@ -40,11 +40,13 @@ data class Sub(
     val paused: Boolean = false,
     /** False until the first check has noted what is already there (when the list was read from another page). */
     val primed: Boolean = true,
+    /** True once the end of the playlist has been noted as well as its start (see [Subs.bothEnds]). */
+    val wide: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id); put("url", url); put("title", title); put("res", res); putOpt("audio", audio)
         put("private", private); put("added", added); put("lastCheck", lastCheck); put("lastNew", lastNew)
-        put("got", got); put("seen", JSONArray(seen)); putOpt("error", error); put("paused", paused); put("primed", primed)
+        put("got", got); put("seen", JSONArray(seen)); putOpt("error", error); put("paused", paused); put("primed", primed); put("wide", wide)
     }
 
     /** What is saved, in words: "Best quality", "720p", "MP3 sound". */
@@ -66,6 +68,7 @@ data class Sub(
                 error = if (o.isNull("error")) null else o.optString("error").ifBlank { null },
                 paused = o.optBoolean("paused"),
                 primed = o.optBoolean("primed", true),
+                wide = o.optBoolean("wide", false),
             )
         }
     }
@@ -136,6 +139,33 @@ object Subs {
         return if (channel) "https://www.youtube.com/${segs.joinToString("/")}/videos" else url
     }
 
+    /**
+     * A channel's uploads and most sites list the newest video first, but people mostly add to the end of a YouTube
+     * playlist, so for those the last videos are looked at as well as the first.
+     */
+    internal fun bothEnds(feed: String): Boolean {
+        val u = try { java.net.URI(feed) } catch (_: Exception) { return false }
+        val host = u.host?.lowercase() ?: return false
+        return (host.endsWith("youtube.com") || host == "youtu.be") && u.rawQuery.orEmpty().split('&').any { it.startsWith("list=") }
+    }
+
+    /**
+     * What a check found: the videos to download, and the subscription as it stands afterwards. Videos over the limit
+     * for one check stay unknown, so the next check fetches them. [bothEnds] says the end of the list was read too: the
+     * first time that happens, what is at the end is only noted, as it was there all along.
+     */
+    internal fun outcome(sub: Sub, entries: List<Entry>, bothEnds: Boolean, now: Long): Pair<List<Entry>, Sub> {
+        if (!sub.primed) return emptyList<Entry>() to sub.copy(seen = merged(sub.seen, entries), lastCheck = now, error = null, primed = true, wide = bothEnds)
+        val news = if (bothEnds && !sub.wide) entries.take(LOOK) else entries
+        val fetch = fresh(sub.seen, news)
+        val known = sub.seen.toHashSet().apply { fetch.forEach { add(key(it)) } }
+        val left = news.filter { key(it) !in known }.map { key(it) }.toHashSet()
+        return fetch to sub.copy(
+            seen = merged(sub.seen, entries.filter { key(it) !in left }), lastCheck = now, error = null, wide = sub.wide || bothEnds,
+            lastNew = if (fetch.isNotEmpty()) now else sub.lastNew, got = sub.got + fetch.size,
+        )
+    }
+
     /** What identifies a video in a list, whether or not it has an address of its own. */
     internal fun key(e: Entry): String = e.url.ifBlank { "item:${e.title}|${e.duration}" }
 
@@ -154,14 +184,14 @@ object Subs {
     /**
      * Follows [info]. Everything in it now counts as seen: only new videos download. [fromFeed] says [info] was
      * read from [feedUrl] of [url]; when it wasn't (a channel's home page lists its tabs, not its videos), the
-     * first check only notes what is there and downloads nothing.
+     * first check only notes what is there and downloads nothing. [wide]: [info] reached the end of the list.
      */
-    fun add(ctx: Context, url: String, info: Lookup.Playlist, choice: Choice, private: Boolean, fromFeed: Boolean = feedUrl(url) == url): Sub {
+    fun add(ctx: Context, url: String, info: Lookup.Playlist, choice: Choice, private: Boolean, fromFeed: Boolean = feedUrl(url) == url, wide: Boolean = info.entries.size < 300 && bothEnds(feedUrl(url))): Sub {
         val sub = Sub(
             id = UUID.randomUUID().toString(), url = url, title = info.title.ifBlank { hostOf(url) ?: "Subscription" },
             res = choice.res, audio = choice.audioFormat, private = private,
             seen = info.entries.map { key(it) }.distinct().take(MAX_SEEN), lastCheck = System.currentTimeMillis(),
-            primed = fromFeed,
+            primed = fromFeed, wide = wide,
         )
         change { it + sub }
         schedule(ctx)
@@ -221,6 +251,18 @@ object Subs {
         total
     }
 
+    /** What to say after a check the user asked for: how it went, not only what was new. */
+    fun report(n: Int, only: String? = null, name: String? = null): String {
+        val from = if (name != null) " from $name" else ""
+        val failed = list.value.filter { !it.paused && it.error != null && (only == null || it.id == only) }
+        val news = when { n == 0 -> "Nothing new$from"; only != null -> "$n new$from, downloading"; else -> "$n new video${if (n == 1) "" else "s"}, downloading" }
+        return when {
+            failed.isEmpty() -> news
+            only != null -> "Couldn't check $name: ${failed[0].error}"
+            else -> "$news. ${failed.size} couldn't be checked"
+        }
+    }
+
     fun checkNow(ctx: Context, only: String? = null, done: (Int) -> Unit = {}): Job = scope.launch {
         val n = checkAll(ctx.applicationContext, foreground = true, only = only)
         kotlinx.coroutines.withContext(Dispatchers.Main) { done(n) }
@@ -229,8 +271,11 @@ object Subs {
     private suspend fun checkOne(ctx: Context, sub: Sub, foreground: Boolean): Int {
         val feed = feedUrl(sub.url)
         val cookies = Prefs.useLogin.value && try { Cookies.has(false, feed) } catch (_: Throwable) { false }
+        val ends = bothEnds(feed)
         val found = try {
-            Yt.lookup(ctx, Source(feed, cookies = cookies), LOOK)
+            Yt.lookup(ctx, Source(feed, cookies = cookies), LOOK, ends)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e                     // Android stopped the check part-way: that says nothing about this subscription
         } catch (e: Exception) {
             update(sub.id) { copy(lastCheck = System.currentTimeMillis(), error = e.message ?: "Could not be checked") }
             return 0
@@ -240,11 +285,7 @@ object Subs {
             is Lookup.Video -> listOf(Entry(found.url ?: feed, found.title, 0, found.item))
         }
         val now = System.currentTimeMillis()
-        if (!sub.primed) {
-            update(sub.id) { copy(seen = merged(seen, entries), lastCheck = now, error = null, primed = true) }
-            return 0
-        }
-        val fresh = fresh(sub.seen, entries)
+        val (fresh, after) = outcome(sub, entries, ends && found is Lookup.Playlist, now)
         val site = baseDomain(hostOf(sub.url)).ifBlank { null }
         if (fresh.isNotEmpty()) {
             DownloadStore.add(fresh.reversed().map { e ->
@@ -265,8 +306,7 @@ object Subs {
         }
         update(sub.id) {
             copy(
-                seen = merged(seen, entries), lastCheck = now, error = null,
-                lastNew = if (fresh.isNotEmpty()) now else lastNew, got = got + fresh.size,
+                seen = after.seen, lastCheck = now, error = null, primed = true, wide = after.wide, lastNew = after.lastNew, got = after.got,
                 title = (found as? Lookup.Playlist)?.title?.ifBlank { null } ?: title,
             )
         }

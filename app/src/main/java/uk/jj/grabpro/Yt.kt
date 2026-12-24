@@ -371,10 +371,10 @@ object Yt {
     // ---- looking an address up ----
 
     /** What is at this address: one video (with its qualities) or several videos. Cancellable. */
-    suspend fun lookup(ctx: Context, src: Source, limit: Int = 300): Lookup = runInterruptible(Dispatchers.IO) {
+    suspend fun lookup(ctx: Context, src: Source, limit: Int = 300, bothEnds: Boolean = false): Lookup = runInterruptible(Dispatchers.IO) {
         val cookieFile = if (src.cookies) Cookies.write(ctx, "look-${System.nanoTime()}", listOf(src.url, src.referer), src.privateSession) else null
         try {
-            val first = query(ctx, src, cookieFile, limit)
+            val first = query(ctx, src, cookieFile, limit, bothEnds)
             // A list holding exactly one separately-addressed video: open that video so its real qualities can be shown.
             val only = (first as? Lookup.Playlist)?.entries?.singleOrNull()?.takeIf { it.item == 0 }
             if (only == null) first
@@ -391,11 +391,12 @@ object Yt {
         }
     }
 
-    private fun query(ctx: Context, src: Source, cookieFile: File?, limit: Int = 300): Lookup {
+    /** [bothEnds]: the first [limit] videos and the last [limit], for a list that may grow at either end. */
+    private fun query(ctx: Context, src: Source, cookieFile: File?, limit: Int = 300, bothEnds: Boolean = false): Lookup {
         val req = base(src, cookieFile).apply {
             addOption("-J")
             addOption("--flat-playlist")
-            addOption("--playlist-end", limit.toString())
+            if (bothEnds) addOption("--playlist-items", ":$limit,-$limit:") else addOption("--playlist-end", limit.toString())
         }
         val out = try {
             engine { YoutubeDL.getInstance().execute(req, null, false, null) }.out
@@ -524,8 +525,15 @@ object Yt {
 
     internal fun isBotCheck(text: String): Boolean {
         val low = text.lowercase()
-        return "not a bot" in low || "confirm you" in low || "confirm that you" in low
+        return "not a bot" in low || BOT.containsMatchIn(low)
     }
+
+    /** "confirm you're not a robot" and the like, but not "confirm your age". */
+    private val BOT = Regex("""confirm (that )?you(\W?re| are) (not a|human)""")
+    // Whole words only: these also turn up inside video names and addresses (drmartens.mp4, george).
+    private val DRM = Regex("""\bdrm\b""")
+    private val LOGIN = Regex("""\bsign in\b|\blog in\b|\blogin\b|\bmembers\b|members-only|\bcookies\b""")
+    private val REGION = Regex("""\bgeo[- ]?(restrict|block)|not available in your|\byour country\b""")
 
     /** Turns the engine's raw output into a short readable reason plus the full text for "Copy error". */
     fun failure(ctx: Context, raw: String?): EngineException {
@@ -538,10 +546,10 @@ object Yt {
         if (isBotCheck(line)) return EngineException(botMessage(), log, botCheck = true)
         val short = when {
             "unsupported url" in low -> "No downloadable video was recognised at this address."
-            "drm" in low -> "This video is DRM-protected. No downloader can save it."
-            "sign in" in low || "log in" in low || "login" in low || "members" in low || "cookies" in low ->
+            DRM.containsMatchIn(low) -> "This video is DRM-protected. No downloader can save it."
+            LOGIN.containsMatchIn(low) ->
                 "This video needs a login. Sign in to the site in the Browser tab, then try again."
-            "geo" in low || "not available in your" in low || "your country" in low -> "The site says this video is not available in your region."
+            REGION.containsMatchIn(low) -> "The site says this video is not available in your region."
             "http error 403" in low -> "The site refused the request (403 Forbidden)."
             "http error 404" in low -> "The site says this page or video no longer exists (404)."
             "http error 429" in low -> "The site is rate-limiting you (429). Wait a while and try again."

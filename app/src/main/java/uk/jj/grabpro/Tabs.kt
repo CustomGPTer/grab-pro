@@ -31,10 +31,10 @@ class Tabs(private val activity: ComponentActivity) {
         val saved = try { JSONArray(Prefs.savedTabs) } catch (_: Exception) { JSONArray() }
         val urls = if (!remembered) emptyList() else (0 until saved.length()).map { saved.optString(it) }.filter { it.startsWith("http") }.take(MAX)
         if (urls.isEmpty()) {
-            list += Browser(activity, start)
+            list += make(start, false)
         } else {
             for (u in urls) {
-                val b = Browser(activity, null)
+                val b = make(null, false)
                 b.url.value = u
                 pending[b] = u
                 list += b
@@ -49,12 +49,52 @@ class Tabs(private val activity: ComponentActivity) {
         pending.remove(b)?.let { b.load(it) }
     }
 
+    /** Grab Pro is in front again: the current tab carries on, or loads if its page was lost meanwhile. */
+    fun wake() {
+        showPending()
+        current.resume()
+    }
+
+    private var lastGone = 0L
+
+    /**
+     * A tab's web page ended without warning. Its web view can't be used again, so the tab gets a new one on the same
+     * page: at once if it is being looked at, otherwise when it next is. A page that does it again straight away is
+     * left on the home page rather than tried for ever.
+     */
+    private fun replace(old: Browser) {
+        val i = list.indexOf(old)
+        if (i < 0) { old.destroy(); return }
+        val page = pending.remove(old) ?: old.url.value
+        val home = old.home.value
+        val fresh = try { make(null, old.isPrivate) } catch (_: Throwable) { null }
+        if (fresh == null) { old.destroy(); return }
+        if (old.isPrivate) Cookies.privateJar = fresh.cookieJar
+        list[i] = fresh
+        old.destroy()
+        if (home || !page.startsWith("http")) return
+        fresh.url.value = page
+        // Android ends the pages of every tab together: only the one on screen is opened again now.
+        if (fresh !== current) { pending[fresh] = page; return }
+        val now = android.os.SystemClock.elapsedRealtime()
+        val again = lastGone > 0 && now - lastGone < 15_000
+        lastGone = now
+        when {
+            again -> AppLock.notes.value = "That page keeps stopping, so it was closed"
+            !activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) -> pending[fresh] = page
+            else -> { fresh.load(page); AppLock.notes.value = "That page stopped working, so it was opened again" }
+        }
+    }
+
+    private fun make(url: String?, private: Boolean): Browser =
+        Browser(activity, url, if (private) Browser.PRIVATE_PROFILE else null).also { b -> b.onGone = { replace(b) } }
+
     /** Opens a new tab and switches to it. Returns null if the tab limit is reached. */
     fun open(url: String?, private: Boolean = false): Browser? {
         if (list.size >= MAX) return null
         if (private && !Browser.privateModeSupported()) return null
         val b = try {
-            Browser(activity, url, if (private) Browser.PRIVATE_PROFILE else null)
+            make(url, private)
         } catch (e: Throwable) {
             return null
         }
@@ -83,7 +123,7 @@ class Tabs(private val activity: ComponentActivity) {
         if (list.size == 1) {
             // Never leave the browser without a tab: the last one goes back to the home page instead.
             if (wasPrivate) {
-                list[0] = Browser(activity, null)
+                list[0] = make(null, false)
                 b.destroy()
                 afterPrivateClosed()
             } else b.goHome()
@@ -115,11 +155,18 @@ class Tabs(private val activity: ComponentActivity) {
         } else Cookies.privateJar = list.first { it.isPrivate }.cookieJar
     }
 
-    /** Remembers the normal tabs' pages (never private ones). */
+    /** Remembers the normal tabs' pages (never private ones), and which was showing among those remembered. */
     fun save() {
-        val normal = list.filter { !it.isPrivate }
-        Prefs.savedTabs = JSONArray(normal.map { it.url.value }.filter { it.startsWith("http") }).toString()
+        val normal = list.filter { !it.isPrivate && it.url.value.startsWith("http") }
+        Prefs.savedTabs = JSONArray(normal.map { it.url.value }).toString()
         Prefs.savedTabIndex = normal.indexOf(current).coerceAtLeast(0)
+    }
+
+    /** Clears what the browser holds, including the pages of remembered tabs that haven't been opened yet. */
+    fun clearData() {
+        pending.clear()
+        list.forEach { it.clearData() }
+        save()
     }
 
     fun pauseAll() = list.forEach { it.pause() }

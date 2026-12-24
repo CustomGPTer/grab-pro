@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -72,6 +73,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import androidx.compose.foundation.verticalScroll
 
 /**
  * The Browser tab: an address bar, the page (or Grab Pro's home page), and the round Download button.
@@ -303,10 +305,10 @@ private fun PageMenu(
     val saved = bookmarks.any { it.url == pageUrl }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
+        Column(Modifier.navigationBarsPadding().verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                 MenuTop(R.drawable.ic_back, "Back", enabled = !home) { onDismiss(); browser.back() }
-                MenuTop(R.drawable.ic_forward, "Forward") { onDismiss(); browser.forward() }
+                MenuTop(R.drawable.ic_forward, "Forward", enabled = browser.canForward()) { onDismiss(); browser.forward() }
                 MenuTop(R.drawable.ic_refresh, "Reload", enabled = onPage) { onDismiss(); browser.reload() }
                 MenuTop(if (saved) R.drawable.ic_bookmark_filled else R.drawable.ic_bookmark, if (saved) "Saved" else "Bookmark", enabled = onPage) {
                     if (saved) { Places.removeBookmark(pageUrl); say("Removed from your shortcuts") }
@@ -386,7 +388,7 @@ private fun SiteSheet(browser: Browser, onDismiss: () -> Unit) {
     val secure = url.startsWith("https://")
     val pro = LocalPro.current
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.navigationBarsPadding().padding(bottom = 16.dp)) {
+        Column(Modifier.navigationBarsPadding().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconTile(if (secure) R.drawable.ic_lock else R.drawable.ic_warning, if (secure) pro.success else pro.warning, size = 46.dp)
                 Spacer(Modifier.width(14.dp))
@@ -449,7 +451,8 @@ private fun TabsSheet(tabs: Tabs, onDismiss: () -> Unit, say: (String) -> Unit) 
                 contentPadding = PaddingValues(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.heightIn(max = 460.dp),
+                // On a short screen the tabs scroll in what's left, so the buttons under them stay in reach.
+                modifier = Modifier.weight(1f, fill = false).heightIn(max = 460.dp),
             ) {
                 itemsIndexed(tabs.list, key = { _, b -> System.identityHashCode(b) }) { i, b ->
                     TabCard(b, selected = i == tabs.index, onOpen = { tabs.select(i); onDismiss() }, onClose = { tabs.close(i) })

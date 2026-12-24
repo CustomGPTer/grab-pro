@@ -3,12 +3,12 @@ package uk.jj.grabpro
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
-import android.webkit.CookieManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
@@ -65,6 +66,7 @@ import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
+import androidx.compose.foundation.verticalScroll
 
 /** One thing on a page that can be saved. [stream] is set for video and sound caught playing. */
 data class FoundItem(val url: String, val label: String?, val kind: Kind, val detail: String, val stream: Stream? = null)
@@ -107,7 +109,7 @@ fun FoundSheet(
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = c.surfaceContainerLow) {
-        Column(Modifier.navigationBarsPadding()) {
+        Column(Modifier.navigationBarsPadding().verticalScroll(rememberScrollState())) {
             Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Found on this page", style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.width(8.dp))
@@ -117,7 +119,7 @@ fun FoundSheet(
                 found.title.ifBlank { hostOf(found.page) ?: found.page }, style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
             )
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Pill("Video & sound ${found.media.size}", section == 0, icon = R.drawable.ic_movie) { section = 0 }
                 Pill("Pictures ${found.images.size}", section == 1, icon = R.drawable.ic_image) { section = 1 }
                 Pill("Files ${found.files.size}", section == 2, icon = R.drawable.ic_file) { section = 2 }
@@ -242,10 +244,7 @@ object Thumbs {
         c.connectTimeout = 8000; c.readTimeout = 10000
         c.setRequestProperty("User-Agent", userAgent)
         c.setRequestProperty("Referer", referer)
-        try {
-            (if (privateSession) Cookies.privateJar ?: CookieManager.getInstance() else CookieManager.getInstance()).getCookie(url)
-                ?.let { c.setRequestProperty("Cookie", it) }
-        } catch (_: Exception) { }
+        Cookies.get(privateSession, url)?.let { c.setRequestProperty("Cookie", it) }
         val bytes = try { c.inputStream.use { it.readBytes() } } finally { c.disconnect() }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)

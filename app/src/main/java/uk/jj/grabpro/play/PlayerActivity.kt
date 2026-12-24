@@ -71,6 +71,7 @@ import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.launch
 import uk.jj.grabpro.AppLock
 import uk.jj.grabpro.Brand
+import uk.jj.grabpro.MainActivity
 import uk.jj.grabpro.Manrope
 import uk.jj.grabpro.Prefs
 import uk.jj.grabpro.R
@@ -140,7 +141,11 @@ class PlayerActivity : ComponentActivity() {
     @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Opened from a "Downloaded" notice while Grab Pro is locked: go by way of the lock screen.
+        if (AppLock.locked.value) {
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(MainActivity.EXTRA_TAB, "downloads"))
+            finish(); return
+        }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars()); systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -177,7 +182,6 @@ class PlayerActivity : ComponentActivity() {
             setShowFastForwardButton(true); setShowRewindButton(true)
             setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
             controllerShowTimeoutMs = 3500
-            keepScreenOn = true
             setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v -> topBar?.visibility = v })
         }
         styleSubtitles()
@@ -197,6 +201,8 @@ class PlayerActivity : ComponentActivity() {
         setContentView(root)
 
         p.addListener(object : Player.Listener {
+            // The screen is kept on while something plays, and may go off as usual once it is paused.
+            override fun onIsPlayingChanged(isPlaying: Boolean) { view.keepScreenOn = isPlaying }
             override fun onPlayerError(error: PlaybackException) {
                 if (isFinishing || player !== p) return
                 // A type or codec the main player can't handle goes to the built-in all-formats engine.
@@ -452,6 +458,11 @@ class PlayerActivity : ComponentActivity() {
         if (::view.isInitialized) view.useController = !isInPictureInPictureMode
         topBar?.visibility = if (isInPictureInPictureMode) View.GONE else View.VISIBLE
         vlc?.allowControls(!isInPictureInPictureMode)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        savePos()               // now, so the Files screen underneath shows it as soon as it is back
     }
 
     override fun onStop() {

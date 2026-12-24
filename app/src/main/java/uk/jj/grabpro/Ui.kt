@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -50,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.verticalScroll
 
 /** The gold "PRO" mark. */
 @Composable
@@ -240,11 +242,14 @@ fun NoticeBar(
     }
 }
 
-/** Shown in place of an empty list: an icon in a soft glow, a title, a line of help and an optional action. */
+/**
+ * Shown in place of an empty list: an icon in a soft glow, a title, a line of help and an optional action.
+ * [scroll] when it isn't inside a list, so its button can be reached on a short screen.
+ */
 @Composable
-fun EmptyState(title: String, body: String, icon: Int = R.drawable.ic_download, action: String? = null, onAction: () -> Unit = {}) {
+fun EmptyState(title: String, body: String, icon: Int = R.drawable.ic_download, action: String? = null, scroll: Boolean = false, onAction: () -> Unit = {}) {
     val red = MaterialTheme.colorScheme.primary
-    Column(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column((if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier).fillMaxWidth().padding(horizontal = 32.dp, vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.size(120.dp)) {
             Canvas(Modifier.size(120.dp)) {
                 drawCircle(Brush.radialGradient(listOf(red.copy(alpha = 0.22f), Color.Transparent)), radius = size.minDimension / 2)

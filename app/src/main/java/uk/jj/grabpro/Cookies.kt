@@ -14,11 +14,13 @@ object Cookies {
     /** The private-mode browser's own cookie store, while private mode is on. */
     @Volatile var privateJar: CookieManager? = null
 
+    /** A private tab's cookies come from private tabs only: once those are closed there are none, never the normal ones. */
     private fun jar(private: Boolean): CookieManager? = try {
-        if (private) privateJar ?: CookieManager.getInstance() else CookieManager.getInstance()
+        if (private) privateJar else CookieManager.getInstance()
     } catch (_: Exception) { null }
 
-    private fun get(private: Boolean, url: String?): String? =
+    /** The cookies the normal or the private-mode browser would send to [url], or null. */
+    fun get(private: Boolean, url: String?): String? =
         if (url.isNullOrBlank()) null else try { jar(private)?.getCookie(url) } catch (_: Exception) { null }
 
     /** Does the browser hold any cookies for any of these addresses? */

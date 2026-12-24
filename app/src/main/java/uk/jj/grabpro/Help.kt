@@ -12,12 +12,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -54,6 +57,7 @@ import androidx.compose.ui.util.lerp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlin.math.absoluteValue
+import androidx.compose.foundation.verticalScroll
 
 /** First-use help: the walkthrough shown once (and again from Settings › Help), and one-off tips. */
 object Tips {
@@ -122,8 +126,11 @@ fun HelpWalkthrough(startPage: Int = 0, onDone: () -> Unit) {
             HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth()) { i ->
                 val page = PAGES[i]
                 val offset = ((pager.currentPage - i) + pager.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                val room = maxHeight
                 Column(
-                    Modifier.fillMaxSize().padding(horizontal = 32.dp).graphicsLayer {
+                    // Scrolls when the screen is too short for the picture and the words together.
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = room).padding(horizontal = 32.dp).graphicsLayer {
                         alpha = lerp(1f, 0.3f, offset)
                         val sc = lerp(1f, 0.9f, offset); scaleX = sc; scaleY = sc
                     },
@@ -148,6 +155,7 @@ fun HelpWalkthrough(startPage: Int = 0, onDone: () -> Unit) {
                         page.body, style = MaterialTheme.typography.bodyLarge, color = Color.White.copy(alpha = 0.78f), textAlign = TextAlign.Center,
                         modifier = Modifier.widthIn(max = 440.dp),
                     )
+                }
                 }
             }
             Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalArrangement = Arrangement.Center) {

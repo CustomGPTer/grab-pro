@@ -117,13 +117,13 @@ internal fun SubsScreenBody(onClose: () -> Unit = {}, message: (String) -> Unit 
                         )
                     }
                     items(subs, key = { it.id }) { s -> SubCard(s, checking, onCheck = {
-                        Subs.checkNow(ctx, s.id) { n -> message(if (n == 0) "Nothing new from ${s.title}" else "$n new from ${s.title}, downloading") }
+                        Subs.checkNow(ctx, s.id) { n -> message(Subs.report(n, s.id, s.title)) }
                     }, onPause = { Subs.setPaused(ctx, s.id, !s.paused) }, onRemove = { removing = s }) }
 
                     if (subs.isNotEmpty()) {
                         item {
                             SoftButton(if (checking) "Checking…" else "Check all now", Modifier.fillMaxWidth(), icon = R.drawable.ic_refresh, enabled = !checking) {
-                                Subs.checkNow(ctx) { n -> message(if (n == 0) "Nothing new" else "$n new video${if (n == 1) "" else "s"}, downloading") }
+                                Subs.checkNow(ctx) { n -> message(Subs.report(n)) }
                             }
                         }
                         item {
@@ -258,9 +258,10 @@ private fun AddSubDialog(onClose: () -> Unit, message: (String) -> Unit) {
                 busy = true
                 scope.launch {
                     try {
-                        when (val found = Yt.lookup(ctx, Source(Subs.feedUrl(link)), Subs.LOOK)) {
+                        val ends = Subs.bothEnds(Subs.feedUrl(link))
+                        when (val found = Yt.lookup(ctx, Source(Subs.feedUrl(link)), Subs.LOOK, ends)) {
                             is Lookup.Playlist -> {
-                                val s = Subs.add(ctx, link, found, Yt.batchChoices[quality], private, fromFeed = true)
+                                val s = Subs.add(ctx, link, found, Yt.batchChoices[quality], private, fromFeed = true, wide = ends)
                                 message("Following ${s.title}. New videos will download by themselves.")
                                 onClose()
                             }

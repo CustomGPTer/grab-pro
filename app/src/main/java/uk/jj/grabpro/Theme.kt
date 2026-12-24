@@ -10,11 +10,13 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -22,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.core.view.WindowCompat
 
 /**
  * Grab Pro's look: deep charcoal (or soft white) surfaces, Grab red for anything that downloads,
@@ -183,6 +186,15 @@ fun GrabProTheme(content: @Composable () -> Unit) {
         gold = Color(0xFFB8860B), onGold = Color.White, goldSoft = Color(0x26B8860B), success = Color(0xFF15935F), warning = Color(0xFFB26A00),
         hairline = Color(0x14000000), heroTop = Color(0xFFFFE3E8), heroBottom = Color(0xFFF6F5F8), dark = false,
     )
+    // The clock and battery at the top are drawn to suit the colours in use, also when they change while Grab Pro is open.
+    val view = LocalView.current
+    if (!view.isInEditMode) SideEffect {
+        var c = view.context
+        while (c is android.content.ContextWrapper && c !is android.app.Activity) c = c.baseContext
+        (c as? android.app.Activity)?.window?.let { w ->
+            WindowCompat.getInsetsController(w, view).apply { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark }
+        }
+    }
     CompositionLocalProvider(LocalPro provides pro) {
         MaterialTheme(colorScheme = scheme, typography = type(), shapes = ProShapes, content = content)
     }

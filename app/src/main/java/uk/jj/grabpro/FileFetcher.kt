@@ -28,6 +28,9 @@ object FileFetcher {
 
     fun stop(id: String) { stopping += id }
 
+    /** The task's work has ended, so a stop asked of it is spent. Called once nothing of it is running any more. */
+    fun forget(id: String) { stopping -= id }
+
     class Stopped : Exception("stopped")
 
     /** The server refused the address (403). Thrown at once when retrying would not help (see [fetch]'s retryForbidden). */
@@ -39,7 +42,8 @@ object FileFetcher {
     /** One part: bytes [start, end] inclusive, of which [done] are saved. */
     internal class Part(val start: Long, val end: Long, val done: AtomicLong = AtomicLong(0)) {
         val length get() = end - start + 1
-        val finished get() = done.get() >= length
+        /** A part with no known end (the server never said how big the file is) only ends when the server closes it. */
+        val finished get() = end >= start && done.get() >= length
     }
 
     /**
@@ -61,17 +65,20 @@ object FileFetcher {
     internal fun nameFromDisposition(h: String?): String? {
         if (h.isNullOrBlank()) return null
         Regex("""filename\*\s*=\s*[^']*'[^']*'([^;]+)""", RegexOption.IGNORE_CASE).find(h)?.let {
-            return try { URLDecoder.decode(it.groupValues[1].trim(), "UTF-8") } catch (_: Exception) { null }
+            return decode(it.groupValues[1].trim())
         }
         Regex("""filename\s*=\s*"([^"]+)"""", RegexOption.IGNORE_CASE).find(h)?.let { return it.groupValues[1] }
         Regex("""filename\s*=\s*([^;]+)""", RegexOption.IGNORE_CASE).find(h)?.let { return it.groupValues[1].trim() }
         return null
     }
 
+    /** Undoes an address's %20-style coding. A plus sign is a plus sign, and a stray % is left as it is. */
+    private fun decode(s: String): String = try { URLDecoder.decode(s.replace("+", "%2B"), "UTF-8") } catch (_: IllegalArgumentException) { s }
+
     /** A sensible file name: the server's, else the address's last part, with an extension that matches the type. */
     internal fun chooseName(url: String, disposition: String?, mime: String?): String {
         val fromUrl = try {
-            URLDecoder.decode(URL(url).path.substringAfterLast('/'), "UTF-8")
+            decode(URL(url).path.substringAfterLast('/'))
         } catch (_: Exception) { "" }
         var name = nameFromDisposition(disposition) ?: fromUrl.ifBlank { "download" }
         val cleanMime = mime?.substringBefore(';')?.trim()?.lowercase()
@@ -88,17 +95,32 @@ object FileFetcher {
         "image/webp" to "webp", "image/gif" to "gif", "application/vnd.android.package-archive" to "apk", "text/plain" to "txt",
     )
 
+    private val MOVED = setOf(301, 302, 303, 307, 308)
+
+    /**
+     * Asks for [url] and follows it wherever it has moved to. Android's own following stops when an address moves
+     * from http to https, and carries the login on to any site it is sent to; here the login only goes to its own site.
+     */
     private fun open(url: String, h: Headers, range: String?): HttpURLConnection {
-        val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 20_000
-        c.readTimeout = 30_000
-        c.instanceFollowRedirects = true
-        h.userAgent?.let { c.setRequestProperty("User-Agent", it) }
-        h.referer?.let { c.setRequestProperty("Referer", it) }
-        h.cookie?.let { c.setRequestProperty("Cookie", it) }
-        c.setRequestProperty("Accept-Encoding", "identity")
-        if (range != null) c.setRequestProperty("Range", range)
-        return c
+        val start = URL(url)
+        var at = start
+        repeat(20) {
+            val c = at.openConnection() as HttpURLConnection
+            c.connectTimeout = 20_000
+            c.readTimeout = 30_000
+            c.instanceFollowRedirects = false
+            h.userAgent?.let { c.setRequestProperty("User-Agent", it) }
+            h.referer?.let { c.setRequestProperty("Referer", it) }
+            if (sameSite(start.host, at.host) && !(start.protocol == "https" && at.protocol != "https")) h.cookie?.let { c.setRequestProperty("Cookie", it) }
+            c.setRequestProperty("Accept-Encoding", "identity")
+            if (range != null) c.setRequestProperty("Range", range)
+            val next = try { if (c.responseCode in MOVED) c.getHeaderField("Location") else null } catch (e: IOException) { c.disconnect(); throw e }
+            if (next == null) return c
+            c.disconnect()
+            at = URL(at, next)
+            if (at.protocol != "http" && at.protocol != "https") throw IOException("The site sent an address Grab Pro can't open.")
+        }
+        throw IOException("The site keeps moving this address round in a circle.")
     }
 
     data class Headers(val userAgent: String?, val referer: String?, val cookie: String?)
@@ -140,11 +162,20 @@ object FileFetcher {
         retryForbidden: Boolean = true,
         progress: (Long, Long, Long) -> Unit,
     ): Pair<File, Probe> {
-        stopping -= id
         dir.mkdirs()
-        val stateFile = File(dir, "state.json")
+        // A name no download can have, so a file that is itself called state.json is safe.
+        val stateFile = File(dir, ".grabpro-state")
         val data = File(dir, "data.part")
+        // A download that 1.0.5 left part-way kept its place in "state.json": carry on from it.
+        if (!stateFile.exists() && data.isFile) File(dir, "state.json").takeIf { it.isFile }?.renameTo(stateFile)
         val p = probe(url, h)
+
+        // Already fetched whole by an earlier run that was stopped after this point: use it as it is.
+        if (p.size > 0 && stateFile.isFile) try {
+            val o = JSONObject(stateFile.readText())
+            val whole = o.optString("whole").takeIf { it.isNotEmpty() }?.let { File(dir, it) }
+            if (whole != null && o.optLong("size") == p.size && o.optString("etag", "") == (p.etag ?: "") && whole.length() == p.size) return whole to p
+        } catch (_: Exception) { }
 
         // Carry on from a saved plan only if it is for the same file (same size and, when known, same tag).
         var parts: List<Part> = emptyList()
@@ -211,7 +242,7 @@ object FileFetcher {
 
         val out = File(dir, p.name ?: "download")
         if (!data.renameTo(out)) throw IOException("Couldn't finish the file.")
-        stateFile.delete()
+        stateFile.writeText(JSONObject().put("size", p.size).put("etag", p.etag ?: "").put("whole", out.name).toString())
         return out to p
     }
 
@@ -221,14 +252,16 @@ object FileFetcher {
             if (stop()) throw Stopped()
             val from = part.start + part.done.get()
             val to = if (chunk > 0) minOf(part.end, from + chunk - 1) else part.end
-            val c = open(url, h, if (ranged) "bytes=$from-$to" else null)
+            var c: HttpURLConnection? = null
             try {
+                c = open(url, h, if (ranged) "bytes=$from-$to" else null)
                 val code = c.responseCode
                 if (code == 403 && !retryForbidden) throw Forbidden()
                 if (ranged && code != 206) throw IOException("The server stopped sending parts ($code).")
                 if (!ranged && code !in 200..299) throw IOException("The server answered $code.")
                 if (!ranged) part.done.set(0)
                 RandomAccessFile(data, "rw").use { raf ->
+                    if (!ranged) raf.setLength(0)       // starting over: nothing of an earlier try may be left on the end
                     raf.seek(part.start + part.done.get())
                     c.inputStream.use { input ->
                         val buf = ByteArray(64 * 1024)
@@ -259,7 +292,7 @@ object FileFetcher {
                 val until = System.currentTimeMillis() + wait
                 while (System.currentTimeMillis() < until) { if (stop()) throw Stopped(); Thread.sleep(200) }
             } finally {
-                c.disconnect()
+                c?.disconnect()
             }
         }
     }

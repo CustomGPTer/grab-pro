@@ -283,7 +283,7 @@ private fun AddShortcutDialog(onDismiss: () -> Unit, onAdd: (String, String) -> 
 fun PasteDialog(onDismiss: () -> Unit, onSubmit: (String) -> Unit) {
     val clip = LocalClipboardManager.current
     var text by remember {
-        val fromClip = clip.getText()?.text?.let { MainActivity.URL_RE.find(it)?.value } ?: ""
+        val fromClip = linkIn(clip.getText()?.text) ?: ""
         mutableStateOf(fromClip)
     }
     AlertDialog(

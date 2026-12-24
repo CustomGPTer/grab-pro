@@ -225,7 +225,7 @@ object Np {
             var url = first
             var refreshes = 0
             while (true) {
-                // FileFetcher clears an earlier stop request when it starts, so a pause between the files is checked here.
+                // A pause between the files is noticed here.
                 if (stopped()) throw FileFetcher.Stopped()
                 try {
                     val (f, p) = FileFetcher.fetch(task.id, url, File(tmp, dir), headers(url), Yt.connections(), Yt.limitBytes(), CHUNK, retryForbidden = false) { done, _, speed ->
@@ -246,9 +246,11 @@ object Np {
         val aFile = sound?.let { fetch(it.url, "np-audio") { s -> bestAudio(audios(s))?.url } }
         if (stopped()) throw FileFetcher.Stopped()
 
+        // What is made from the parts goes in a folder of its own, apart from the parts and from anything of yt-dlp's.
+        val made = File(tmp, "np-out").apply { mkdirs() }
         val meta = listOf("-metadata", "title=${i.name.orEmpty()}", "-metadata", "artist=${i.uploaderName.orEmpty()}")
-        val cover = if (audioOnly && Prefs.coverArt.value) thumbnail(i, tmp) else null
-        val subs = if (!audioOnly && Prefs.subtitles.value) subtitles(i, tmp) else null
+        val cover = if (audioOnly && Prefs.coverArt.value) thumbnail(i, made) else null
+        val subs = if (!audioOnly && Prefs.subtitles.value) subtitles(i, made) else null
         val cut = task.section?.split('-')?.takeIf { it.size == 2 }?.let { listOf("-ss", it[0], "-to", it[1]) }.orEmpty()
         val length = (i.duration * 1000).coerceAtLeast(1)
 
@@ -267,7 +269,7 @@ object Np {
         if (audioOnly) {
             val a = aFile ?: throw EngineException("YouTube offered no sound for this video.", "newpipe: no audio")
             val mp3 = task.audioFormat == "mp3"
-            val out = File(tmp, "$name.${if (mp3) "mp3" else "m4a"}")
+            val out = File(made, "$name.${if (mp3) "mp3" else "m4a"}")
             val codec = when {
                 mp3 -> listOf("-c:a", "libmp3lame", "-q:a", "0", "-id3v2_version", "3")
                 sound?.m4a == true -> listOf("-c:a", "copy")
@@ -286,10 +288,10 @@ object Np {
         }
 
         val v = vFile!!
-        val out = File(tmp, "$name.mp4")
+        val out = File(made, "$name.mp4")
         // Just a part: join the whole video first, then cut that single file, so picture, sound and subtitles
         // are cut together and stay in step (cutting the separate inputs could leave the sound out of sync).
-        val joined = if (cut.isEmpty()) out else File(tmp, "joined.mp4")
+        val joined = if (cut.isEmpty()) out else File(made, "joined.mp4")
         fun args(withSubs: Boolean) = buildList {
             add("-i"); add(v.absolutePath)
             if (aFile != null) { add("-i"); add(aFile.absolutePath) }

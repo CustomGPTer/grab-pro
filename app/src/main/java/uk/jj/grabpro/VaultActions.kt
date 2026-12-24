@@ -36,7 +36,8 @@ object VaultActions {
         if (!file.isFile) return "That file isn't there any more."
         if (!roomFor(ctx, file.length())) return "Not enough free space: sealing needs room for a second copy (${humanSize(file.length())}) while it works."
         return try {
-            Vault.add(ctx, file, source)
+            val item = Vault.add(ctx, file, source)
+            DownloadStore.relocate(Uri.fromFile(file).toString(), "vault:${item.id}", item.name, "Vault")
             if (!file.delete() && file.exists()) "Sealed into the vault, but the plain copy couldn't be deleted." else null
         } catch (e: Exception) { "Couldn't seal it: ${e.message ?: "please try again"}. The original is untouched." }
     }
@@ -49,13 +50,14 @@ object VaultActions {
         if (!canSeal()) return "Turn on the app lock in Settings first. The vault uses its PIN or password as the key."
         val dir = File(ctx.filesDir, "sealing").apply { mkdirs() }
         val tmp = File(dir, safeFileName(name))
-        try {
+        val item = try {
             ctx.contentResolver.openInputStream(uri)?.use { i -> tmp.outputStream().use { o -> i.copyTo(o, 1 shl 20) } } ?: return "That file couldn't be read."
             if (!roomFor(ctx, tmp.length())) return "Not enough free space: sealing needs room for a second copy (${humanSize(tmp.length())}) while it works."
             Vault.add(ctx, tmp, source)
         } catch (e: Exception) {
             return "Couldn't seal it: ${e.message ?: "please try again"}. The original is untouched."
         } finally { tmp.delete() }
+        DownloadStore.relocate(uri.toString(), "vault:${item.id}", item.name, "Vault")
         return try {
             if (ctx.contentResolver.delete(uri, null, null) > 0) null else "Sealed into the vault, but the copy in your folders couldn't be deleted. Delete it in your Files app."
         } catch (_: Exception) { "Sealed into the vault, but the copy in your folders couldn't be deleted. Delete it in your Files app." }
@@ -70,29 +72,43 @@ object VaultActions {
         if (!Prefs.lockOn.value || !Prefs.autoSeal.value || !Keyring.configured) return null
         if (!roomFor(ctx, file.length())) return null
         val named = File(file.parentFile, safeFileName(name)).let { if (it == file || file.renameTo(it)) it else file }
-        return try {
-            val id = if (Keyring.unlocked) Vault.add(ctx, named, source).id
+        val id = try {
+            if (Keyring.unlocked) Vault.add(ctx, named, source).id
             else if (SealBox.ready(ctx)) Vault.addBoxed(ctx, named, source)
-            else return null
-            named.delete()
-            id
+            else null
         } catch (e: Exception) {
             android.util.Log.w(App.TAG, "auto-seal: ${e.message}")
             null
         }
+        // Not sealed: put the file back under the name the caller knows it by, so it can be saved the ordinary way.
+        if (id != null) named.delete() else if (named != file) named.renameTo(file)
+        return id
+    }
+
+    /**
+     * Clears plain copies left behind when a seal or a copy was cut short (Grab Pro was closed half way). [before] is
+     * when Grab Pro started, so work under way is never touched.
+     */
+    fun cleanUp(ctx: Context, before: Long) {
+        try {
+            File(ctx.filesDir, "sealing").listFiles()?.filter { it.lastModified() < before }?.forEach { it.delete() }
+            Vault.cleanUp(ctx, before)
+        } catch (e: Exception) { android.util.Log.w(App.TAG, "clean up: ${e.message}") }
     }
 
     /** A normal copy in Grab Pro's folders; the vault keeps its own. Returns where it went, or null. */
     fun copyOut(ctx: Context, item: Vault.Item, progress: (Long) -> Unit = {}): Library.Saved? = try {
         val dir = File(tmpRoot(ctx), "unseal").apply { mkdirs() }
         val f = Vault.export(ctx, item, dir, progress)
-        Library.publish(ctx, f, item.name, Library.shelfFor(item.name, Kind.FILE))
+        // The plain copy never outlives this, whether or not it could be saved.
+        try { Library.publish(ctx, f, item.name, Library.shelfFor(item.name, Kind.FILE)) } finally { f.delete() }
     } catch (e: Exception) { android.util.Log.w(App.TAG, "copy out: ${e.message}"); null }
 
     /** Into Grab Pro's folders and out of the vault. */
     fun moveOut(ctx: Context, item: Vault.Item, progress: (Long) -> Unit = {}): Library.Saved? {
         val s = copyOut(ctx, item, progress) ?: return null
         Vault.remove(ctx, item)
+        DownloadStore.relocate("vault:${item.id}", s.uri.toString(), s.name, s.folder)
         return s
     }
 }

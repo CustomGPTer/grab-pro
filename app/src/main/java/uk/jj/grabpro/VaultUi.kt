@@ -86,14 +86,15 @@ fun VaultShelf(onSetUpLock: () -> Unit, message: (String) -> Unit, search: Strin
     var items by remember { mutableStateOf<List<Vault.Item>?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf<String?>(null) }
-    var viewing by remember { mutableStateOf<Int?>(null) }
+    /** The pictures being looked through, as they were when the viewer opened, and the one it opened on. */
+    var viewing by remember { mutableStateOf<Pair<List<Vault.Item>, Int>?>(null) }
     var confirmFor by remember { mutableStateOf<Pair<Vault.Item, Boolean>?>(null) }   // item, move (true) or copy
     var deleting by remember { mutableStateOf<Vault.Item?>(null) }
 
     if (!lockOn) {
         EmptyState(
             "Your vault is waiting", "Turn on the app lock to get an encrypted vault. Anything you put in it can only be opened with your PIN or password, on this phone.",
-            icon = R.drawable.ic_lock, action = "Set up the lock", onAction = onSetUpLock,
+            icon = R.drawable.ic_lock, action = "Set up the lock", scroll = true, onAction = onSetUpLock,
         )
         return
     }
@@ -115,7 +116,7 @@ fun VaultShelf(onSetUpLock: () -> Unit, message: (String) -> Unit, search: Strin
             list.isEmpty() -> EmptyState(
                 "Nothing in the vault yet",
                 "Seal a file from the Files tab's menu, or turn on 'Seal downloads into the vault' in Settings so finished downloads go straight in.",
-                icon = R.drawable.ic_lock,
+                icon = R.drawable.ic_lock, scroll = true,
             )
             else -> LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
@@ -133,7 +134,7 @@ fun VaultShelf(onSetUpLock: () -> Unit, message: (String) -> Unit, search: Strin
                         item,
                         onOpen = {
                             when {
-                                Library.isImage(item.name) -> viewing = pictures.indexOf(item)
+                                Library.isImage(item.name) -> viewing = pictures to pictures.indexOf(item)
                                 Library.isVideo(item.name) || Library.isAudio(item.name) -> uk.jj.grabpro.play.PlayerActivity.startVault(ctx, item.id, item.name)
                                 else -> message("Only videos, sound and pictures open inside Grab Pro. Copy it out to open it in another app.")
                             }
@@ -173,10 +174,10 @@ fun VaultShelf(onSetUpLock: () -> Unit, message: (String) -> Unit, search: Strin
         )
     }
 
-    viewing?.let { start ->
+    viewing?.let { (shown, start) ->
         PictureViewer(
-            count = pictures.size, start = start, title = { pictures[it].name },
-            load = { i, side -> withContext(Dispatchers.IO) { try { Pictures.load(ctx, pictures[i], side) } catch (_: Exception) { null } } },
+            count = shown.size, start = start, title = { shown[it].name },
+            load = { i, side -> withContext(Dispatchers.IO) { try { Pictures.load(ctx, shown[i], side) } catch (_: Exception) { null } } },
             onClose = { viewing = null },
         )
     }

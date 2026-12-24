@@ -1,6 +1,7 @@
 package uk.jj.grabpro.edit
 
 import java.util.Locale
+import uk.jj.grabpro.clipName
 
 /** Formats Convert offers. Sound formats drop the picture. */
 enum class Format(val label: String, val detail: String, val ext: String, val sound: Boolean) {
@@ -59,7 +60,7 @@ object Recipes {
             is Op.Gif -> null
             Op.Merge -> "joined"
         }
-        val b = base(inputName).take(100)
+        val b = clipName(base(inputName), 100)
         return (if (tag == null) b else "$b ($tag)") + "." + outExt(op, first, inputName, anyVideo)
     }
 
@@ -82,6 +83,21 @@ object Recipes {
         return if (info.portrait) "scale=$side:-2" else "scale=-2:$side"
     }
 
+    /** H.264 needs an even width and height, which a few videos don't have: those lose a one-pixel edge. */
+    private val EVEN = listOf("-vf", "crop=trunc(iw/2)*2:trunc(ih/2)*2")
+    private fun even(info: MediaInfo) = if (info.width % 2 != 0 || info.height % 2 != 0) EVEN else emptyList()
+
+    /** Room needed to make and save a result, for inputs of [bytes]. [copies] is 2 when saving makes a second copy. */
+    fun roomFor(op: Op, bytes: Long, infos: List<MediaInfo>, copies: Int): Long {
+        val whole = infos.first().durationMs
+        val size = when (op) {
+            is Op.Trim -> if (whole > 0) (bytes * ((op.endMs - op.startMs).toDouble() / whole).coerceIn(0.0, 1.0)).toLong() else bytes
+            is Op.Compress, is Op.Gif -> bytes / 2
+            else -> bytes
+        }
+        return size * copies + 200L * 1024 * 1024
+    }
+
     /** FFmpeg arguments (after the common ones) to make [out] from [inputs] (paths or local addresses). */
     fun args(op: Op, inputs: List<String>, infos: List<MediaInfo>, out: String): List<String> {
         val first = infos.first()
@@ -91,7 +107,7 @@ object Recipes {
             is Op.Trim -> {
                 val cut = listOf("-ss", secs(op.startMs), "-to", secs(op.endMs), "-i", input, "-map", "0:v?", "-map", "0:a?", "-map_metadata", "0")
                 if (first.hasVideo && op.exact)
-                    cut + H264 + listOf("-crf", "20", "-c:a", "aac", "-b:a", "192k") + FAST_START + out
+                    cut + even(first) + H264 + listOf("-crf", "20", "-c:a", "aac", "-b:a", "192k") + FAST_START + out
                 else
                     cut + listOf("-map", "0:s?", "-c", "copy", "-avoid_negative_ts", "make_zero") + (if (outExt == "mp4" || outExt == "m4a") FAST_START else emptyList()) + out
             }
@@ -103,7 +119,7 @@ object Recipes {
                     f == Format.MP4 && first.vcodec == "h264" && (first.acodec == "aac" || !first.hasAudio) ->
                         head + listOf("-map", "0:v?", "-map", "0:a?", "-c", "copy") + FAST_START + out
                     f == Format.MP4 ->
-                        head + listOf("-map", "0:v?", "-map", "0:a?") + H264 + listOf("-crf", "20", "-c:a", "aac", "-b:a", "192k") + FAST_START + out
+                        head + listOf("-map", "0:v?", "-map", "0:a?") + even(first) + H264 + listOf("-crf", "20", "-c:a", "aac", "-b:a", "192k") + FAST_START + out
                     f == Format.MP3 -> head + listOf("-vn", "-c:a", "libmp3lame", "-q:a", "0") + out
                     f == Format.M4A && first.acodec == "aac" -> head + listOf("-vn", "-c:a", "copy") + FAST_START + out
                     f == Format.M4A -> head + listOf("-vn", "-c:a", "aac", "-b:a", "192k") + FAST_START + out
@@ -118,7 +134,7 @@ object Recipes {
                 else {
                     val vf = scaleFor(first, op.side)
                     listOf("-i", input, "-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0") +
-                        (if (vf != null) listOf("-vf", vf) else emptyList()) +
+                        (if (vf != null) listOf("-vf", vf) else even(first)) +
                         H264 + listOf("-crf", CRF[level].toString(), "-c:a", "aac", "-b:a", if (level == 0) "96k" else "128k") + FAST_START + out
                 }
             }

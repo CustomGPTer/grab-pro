@@ -33,7 +33,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -109,6 +113,10 @@ fun GrabButton(found: Int, onLongPress: () -> Unit, onClick: () -> Unit) {
                     }
                 }
                 .semantics {
+                    // For TalkBack and switch access, which can't tap or hold a plain drawing.
+                    role = Role.Button
+                    onClick("Download") { onClick(); true }
+                    onLongClick("Everything on the page") { onLongPress(); true }
                     contentDescription = (if (lit) "Download. $found video${if (found == 1) "" else "s"} found on this page." else "Download. No video found on this page yet.") +
                         " Press and hold for everything on the page."
                 },

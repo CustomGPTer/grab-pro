@@ -74,7 +74,8 @@ class SecurePrefs private constructor(private val ctx: Context, private val file
         o.toString().toByteArray(Charsets.UTF_8)
     }
 
-    private fun writeNow(): Boolean = try { Crypto.atomicWrite(file, Crypto.gcmEncrypt(bytes(), DataKey.get(ctx), AAD)); true } catch (e: Exception) { android.util.Log.w("GrabPro", "settings", e); false }
+    // One write at a time: two at once could leave the older of them on disk.
+    @Synchronized private fun writeNow(): Boolean = try { Crypto.atomicWrite(file, Crypto.gcmEncrypt(bytes(), DataKey.get(ctx), AAD)); true } catch (e: Exception) { android.util.Log.w("GrabPro", "settings", e); false }
 
     override fun getAll(): MutableMap<String, *> = synchronized(map) { HashMap(map) }
     override fun getString(key: String, defValue: String?): String? = synchronized(map) { map[key] as? String ?: defValue }
