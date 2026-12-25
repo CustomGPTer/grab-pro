@@ -79,7 +79,7 @@ import java.util.Date
  * or the PIN first.
  */
 @Composable
-fun VaultShelf(onSetUpLock: () -> Unit, message: (String) -> Unit, search: String = "") {
+fun VaultShelf(onSetUpLock: () -> Unit, message: (String) -> Unit, search: String = "", sel: Selection = remember { Selection() }) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val lockOn by Prefs.lockOn.flow.collectAsStateWithLifecycle()
@@ -104,6 +104,7 @@ fun VaultShelf(onSetUpLock: () -> Unit, message: (String) -> Unit, search: Strin
     LaunchedEffect(refresh, editsDone) { items = withContext(Dispatchers.IO) { try { Vault.list(ctx) } catch (_: Exception) { emptyList() } } }
     val list = items?.let { all -> if (search.isBlank()) all else all.filter { it.name.contains(search.trim(), ignoreCase = true) } }
     val pictures = list.orEmpty().filter { Library.isImage(it.name) }
+    LaunchedEffect(list) { if (list != null) sel.show(list.associate { it.id to it.size }) }
 
     Column(Modifier.fillMaxSize()) {
         if (busy != null) Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -131,7 +132,7 @@ fun VaultShelf(onSetUpLock: () -> Unit, message: (String) -> Unit, search: Strin
                 }
                 items(list, key = { it.id }) { item ->
                     VaultRow(
-                        item,
+                        item, sel,
                         onOpen = {
                             when {
                                 Library.isImage(item.name) -> viewing = pictures to pictures.indexOf(item)
@@ -174,6 +175,21 @@ fun VaultShelf(onSetUpLock: () -> Unit, message: (String) -> Unit, search: Strin
         )
     }
 
+    val picked = list.orEmpty().filter { it.id in sel }
+    if (sel.asking && picked.isNotEmpty()) DeleteFilesDialog(
+        if (picked.size == 1) "Delete from the vault?" else "Delete ${picked.size} files from the vault?",
+        if (picked.size == 1) "${picked.first().name} will be gone for good. There is no other copy."
+        else "They will be gone for good, ${humanSize(picked.sumOf { it.size })} in all. There are no other copies.",
+        onDismiss = { sel.asking = false },
+    ) {
+        sel.clear()
+        scope.launch {
+            val left = withContext(Dispatchers.IO) { picked.count { !Vault.remove(ctx, it) } }
+            message(if (left > 0) "Couldn't delete ${if (left == 1) "one file" else "$left files"}. Please try again." else if (picked.size == 1) "Deleted from the vault" else "${picked.size} files deleted from the vault")
+            refresh++
+        }
+    }
+
     viewing?.let { (shown, start) ->
         PictureViewer(
             count = shown.size, start = start, title = { shown[it].name },
@@ -184,13 +200,17 @@ fun VaultShelf(onSetUpLock: () -> Unit, message: (String) -> Unit, search: Strin
 }
 
 @Composable
-private fun VaultRow(item: Vault.Item, onOpen: () -> Unit, onCopyOut: () -> Unit, onMoveOut: () -> Unit, onDelete: () -> Unit, onEdit: (() -> Unit)?) {
+private fun VaultRow(item: Vault.Item, sel: Selection, onOpen: () -> Unit, onCopyOut: () -> Unit, onMoveOut: () -> Unit, onDelete: () -> Unit, onEdit: (() -> Unit)?) {
     val ctx = LocalContext.current
     var thumb by remember(item.id) { mutableStateOf(Pictures.cached("${item.id}@240")) }
     var menu by remember { mutableStateOf(false) }
     val image = Library.isImage(item.name)
     LaunchedEffect(item.id) { if (image && thumb == null) thumb = withContext(Dispatchers.IO) { try { Pictures.load(ctx, item, 240) } catch (_: Exception) { null } } }
-    ProCard(Modifier.fillMaxWidth(), onClick = onOpen, padding = PaddingValues(start = 10.dp, top = 10.dp, bottom = 10.dp, end = 2.dp)) {
+    val picked = item.id in sel
+    ProCard(
+        Modifier.fillMaxWidth().pickable(sel, item.id, RoundedCornerShape(22.dp), onOpen), color = pickedColor(picked), edge = pickedEdge(picked),
+        padding = PaddingValues(start = 10.dp, top = 10.dp, bottom = 10.dp, end = 2.dp),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(width = 72.dp, height = 56.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
                 val t = thumb
@@ -199,6 +219,7 @@ private fun VaultRow(item: Vault.Item, onOpen: () -> Unit, onCopyOut: () -> Unit
                     painterResource(when { Library.isAudio(item.name) -> R.drawable.ic_audio; Library.isVideo(item.name) -> R.drawable.ic_movie; image -> R.drawable.ic_image; else -> R.drawable.ic_file }),
                     null, tint = LocalPro.current.gold,
                 )
+                if (sel.on) Tick(picked, Modifier.align(Alignment.TopStart).padding(5.dp), onPicture = true)
             }
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(item.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)

@@ -611,6 +611,24 @@ object Downloads {
         Scheduler.arm(ctx)
     }
 
+    /**
+     * Takes downloads off the list for good, stopping any still going. With [files], what they saved is deleted from the
+     * phone too (never from the vault). Returns how many files couldn't be deleted. Call off the main thread.
+     */
+    fun discard(ctx: Context, ids: Set<String>, files: Boolean): Int {
+        val picked = DownloadStore.tasks.value.filter { it.id in ids }
+        // Off the list first: a download that is stopped then finds itself gone, and clears up after itself.
+        DownloadStore.remove(ids)
+        picked.filter { it.status == Status.RUNNING }.forEach { stopWork(it.id) }
+        Scheduler.arm(ctx)
+        if (!files) return 0
+        val saved = picked.filter { it.savedFile && stillThere(ctx, it.outputUri!!) }
+        val left = Library.delete(ctx, saved.map { it.outputUri!! })
+        // A "Downloaded" notification would open a file that has gone.
+        saved.filter { it.outputUri !in left }.forEach { try { NotificationManagerCompat.from(ctx).cancel(it.id.hashCode()) } catch (_: Exception) { } }
+        return left.size
+    }
+
     /** Pauses one download, keeping what it has so far. */
     fun pause(ctx: Context, id: String) {
         val t = DownloadStore.get(id) ?: return

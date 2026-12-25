@@ -55,6 +55,9 @@ data class Task(
     /** Not finished one way or another: still shown in the working part of the list. */
     val open: Boolean get() = active || status == Status.PAUSED
 
+    /** Finished, with a file of its own in the phone's folders or the private folder (the vault looks after its own). */
+    val savedFile: Boolean get() = status == Status.DONE && outputUri != null && !outputUri.startsWith("vault:")
+
     fun source() = Source(url, cookies, referer, userAgent, fixedName, privateSession)
 
     fun toJson(): JSONObject = JSONObject().apply {
@@ -245,9 +248,12 @@ object DownloadStore {
         it.status == Status.DONE && it.url == url && it.playlistItem == item && it.res == res && it.audioFormat == audio
     }
 
-    fun remove(id: String) {
-        _tasks.update { l -> l.filterNot { it.id == id } }
-        dropTemp(listOf(id))
+    fun remove(id: String) = remove(setOf(id))
+
+    /** Takes several off the list at once, with anything they had so far. */
+    fun remove(ids: Set<String>) {
+        _tasks.update { l -> l.filterNot { it.id in ids } }
+        dropTemp(ids.toList())
         save()
     }
 

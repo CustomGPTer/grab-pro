@@ -2,6 +2,8 @@ package uk.jj.grabpro
 
 import android.content.Context
 import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,22 +25,28 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -90,13 +98,26 @@ fun DownloadsScreen(padding: PaddingValues, onPaste: (String) -> Unit, onOpenSet
         missing = withContext(Dispatchers.IO) { finished.filterNot { (_, ref) -> stillThere(ctx, ref) }.map { it.first }.toSet() }
     }
 
+    // Long press a download to choose several.
+    val sel = remember { Selection() }
+    val ids = shown.map { it.id }
+    LaunchedEffect(ids) { sel.show(ids.associateWith { 0L }) }
+    BackHandler(enabled = sel.on) { sel.clear() }
+    val scope = rememberCoroutineScope()
+
+    Box(Modifier.fillMaxSize().padding(padding)) {
     LazyColumn(
-        Modifier.fillMaxSize().padding(padding),
+        Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(key = "header") {
-            Row(Modifier.fillMaxWidth().padding(start = 6.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            // The bar lies over this while choosing. It keeps its space, but can't be seen, read out or tapped.
+            Box {
+            Row(
+                Modifier.fillMaxWidth().then(if (sel.on) Modifier.alpha(0f).clearAndSetSemantics { } else Modifier).padding(start = 6.dp, top = 12.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Column(Modifier.weight(1f)) {
                     Text("Downloads", style = MaterialTheme.typography.headlineMedium)
                     Text(
@@ -123,6 +144,8 @@ fun DownloadsScreen(padding: PaddingValues, onPaste: (String) -> Unit, onOpenSet
                         DropdownMenuItem(text = { Text("Download rules") }, onClick = { menu = false; onOpenSettings() })
                     }
                 }
+            }
+            if (sel.on) Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { } })
             }
         }
 
@@ -172,7 +195,25 @@ fun DownloadsScreen(padding: PaddingValues, onPaste: (String) -> Unit, onOpenSet
             Text("Nothing here.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(20.dp))
         }
 
-        items(shown, key = { it.id }) { TaskCard(it, ctx, blocked, missing = it.id in missing, message = message) }
+        items(shown, key = { it.id }) { TaskCard(it, ctx, blocked, sel, missing = it.id in missing, message = message) }
+    }
+    // Laid over the heading rather than pushed in above it, so the list doesn't move under your finger.
+    if (sel.on) Surface(color = MaterialTheme.colorScheme.background) {
+        SelectBar(sel, Modifier.padding(start = 14.dp, end = 14.dp, top = 16.dp, bottom = 8.dp))
+    }
+    }
+
+    val picked = shown.filter { it.id in sel }
+    if (sel.asking && picked.isNotEmpty()) DeleteDownloadsDialog(picked, missing, onDismiss = { sel.asking = false }) { files ->
+        val going = picked.map { it.id }.toSet()
+        sel.clear()
+        scope.launch {
+            val left = withContext(Dispatchers.IO) { Downloads.discard(ctx, going, files) }
+            message(
+                if (left > 0) "Taken off the list, but ${if (left == 1) "a file" else "$left files"} couldn't be deleted. Try in your Files app."
+                else if (going.size == 1) "Download deleted" else "${going.size} downloads deleted"
+            )
+        }
     }
 
     if (showSubs) SubsScreen(onClose = { showSubs = false }, message = message)
@@ -180,7 +221,7 @@ fun DownloadsScreen(padding: PaddingValues, onPaste: (String) -> Unit, onOpenSet
 }
 
 @Composable
-private fun TaskCard(task: Task, ctx: Context, blocked: String?, missing: Boolean = false, message: (String) -> Unit = {}) {
+private fun TaskCard(task: Task, ctx: Context, blocked: String?, sel: Selection, missing: Boolean = false, message: (String) -> Unit = {}) {
     val c = MaterialTheme.colorScheme
     val pro = LocalPro.current
     val failed = task.status == Status.FAILED
@@ -199,9 +240,13 @@ private fun TaskCard(task: Task, ctx: Context, blocked: String?, missing: Boolea
         Status.PAUSED -> c.onSurfaceVariant
         else -> c.primary
     }
-    ProCard(Modifier.fillMaxWidth(), padding = PaddingValues(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp)) {
+    val picked = task.id in sel
+    ProCard(
+        Modifier.fillMaxWidth().pickable(sel, task.id, RoundedCornerShape(22.dp)), color = pickedColor(picked), edge = pickedEdge(picked),
+        padding = PaddingValues(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconTile(icon, tint, size = 44.dp)
+            if (sel.on) Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) { Tick(picked) } else IconTile(icon, tint, size = 44.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(task.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -213,7 +258,8 @@ private fun TaskCard(task: Task, ctx: Context, blocked: String?, missing: Boolea
                     modifier = Modifier.padding(top = 2.dp),
                 )
             }
-            Row {
+            // Out of the way while choosing, so a tap meant to tick a row never cancels or removes it.
+            if (!sel.on) Row {
                 val small = Modifier.padding(start = 4.dp)
                 when {
                     task.active -> {

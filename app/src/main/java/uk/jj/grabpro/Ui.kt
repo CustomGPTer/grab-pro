@@ -87,10 +87,11 @@ fun ProCard(
     onClick: (() -> Unit)? = null,
     shape: Shape = RoundedCornerShape(22.dp),
     color: Color = MaterialTheme.colorScheme.surfaceContainer,
+    edge: Color = LocalPro.current.hairline,
     padding: PaddingValues = PaddingValues(16.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val border = BorderStroke(1.dp, LocalPro.current.hairline)
+    val border = BorderStroke(1.dp, edge)
     if (onClick != null) Surface(onClick = onClick, modifier = modifier, shape = shape, color = color, border = border) {
         Column(Modifier.padding(padding), content = content)
     } else Surface(modifier = modifier, shape = shape, color = color, border = border) {

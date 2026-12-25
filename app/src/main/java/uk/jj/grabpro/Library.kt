@@ -3,6 +3,7 @@ package uk.jj.grabpro
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import androidx.documentfile.provider.DocumentFile
@@ -172,6 +173,29 @@ object Library {
         val from = Uri.fromFile(file).toString()
         val s = publish(ctx, file, file.name, shelfFor(file.name, Kind.FILE))
         moved(from, s.uri.toString(), s.name, s.folder)
+    }
+
+    /**
+     * Deletes saved files, given by address, and forgets where the player was in them and the collections they were in.
+     * Returns the ones that couldn't be deleted. The vault's files aren't touched here. Call off the main thread.
+     */
+    fun delete(ctx: Context, refs: Collection<String>): Set<String> {
+        val left = refs.filterNot { ref ->
+            val uri = Uri.parse(ref)
+            try {
+                when {
+                    uri.scheme == "file" -> File(uri.path ?: "").let { it.delete() || !it.exists() }
+                    uri.scheme != "content" -> false
+                    // In a folder of the user's own choosing, which has its own way of deleting.
+                    DocumentsContract.isDocumentUri(ctx, uri) -> DocumentsContract.deleteDocument(ctx.contentResolver, uri)
+                    else -> ctx.contentResolver.delete(uri, null, null) > 0 || !stillThere(ctx, ref)
+                }
+            } catch (_: Exception) { false }
+        }.toSet()
+        val gone = refs.toSet() - left
+        gone.forEach { Prefs.setPlayPosition(it, 0) }
+        Shelves.forget(gone)
+        return left
     }
 
     /** A file's address or name changed: its download, its collections and where the player left off all follow it. */

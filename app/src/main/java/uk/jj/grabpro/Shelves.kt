@@ -61,7 +61,12 @@ object Shelves {
     fun moved(from: String, to: String) = change { l -> l.map { c -> c.copy(items = c.items.map { if (it == from) to else it }) } }
 
     /** A file was deleted: drop it from every collection. */
-    fun forget(item: String) = change { l -> l.map { c -> c.copy(items = c.items - item) } }
+    fun forget(item: String) = forget(setOf(item))
+
+    fun forget(items: Set<String>) {
+        if (collections.value.none { c -> c.items.any { it in items } }) return
+        change { l -> l.map { c -> c.copy(items = c.items.filterNot { it in items }) } }
+    }
 
     fun replaceAll(list: List<LibCollection>) = change { list }
 }

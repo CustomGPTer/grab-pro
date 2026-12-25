@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -51,6 +52,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -183,6 +185,11 @@ fun FilesScreen(padding: PaddingValues, message: (String) -> Unit, startShelf: I
         } else sorted(all, sort)
         if (query.isBlank()) base else base.filter { it.name.contains(query.trim(), ignoreCase = true) }
     }
+    // Long press a file to choose several. Moving to another shelf or collection starts afresh.
+    val sel = remember { Selection() }
+    LaunchedEffect(shelf, openCollection) { sel.clear() }
+    LaunchedEffect(files, showVault) { if (!showVault) sel.show(files.associate { it.uri.toString() to it.size }) }
+    BackHandler(enabled = sel.on) { sel.clear() }
     val pictures = files.filter { it.isImage }
     val watching = remember(all, shelf, query, refresh, changes) {
         if (query.isNotBlank() || shelf !in 0..2) emptyList()
@@ -202,6 +209,17 @@ fun FilesScreen(padding: PaddingValues, message: (String) -> Unit, startShelf: I
         }
     }
 
+    fun delete(gone: List<MediaFile>) {
+        scope.launch {
+            val left = withContext(Dispatchers.IO) { Library.delete(ctx, gone.map { it.uri.toString() }) }
+            when {
+                left.isNotEmpty() -> message("Couldn't delete ${if (left.size == 1) gone.first { it.uri.toString() in left }.name else "${left.size} files"}. Try deleting ${if (left.size == 1) "it" else "them"} in your Files app.")
+                gone.size > 1 -> message("${gone.size} files deleted")
+            }
+            refresh++
+        }
+    }
+
     fun open(f: MediaFile) = when {
         f.playable -> uk.jj.grabpro.play.PlayerActivity.open(ctx, f.uri, f.name)
         f.isImage -> viewing = pictures to pictures.indexOf(f)
@@ -214,7 +232,8 @@ fun FilesScreen(padding: PaddingValues, message: (String) -> Unit, startShelf: I
     )
 
     Column(Modifier.fillMaxSize().padding(padding)) {
-        Row(Modifier.padding(start = 20.dp, end = 12.dp, top = 16.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (sel.on) SelectBar(sel, Modifier.padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 4.dp))
+        else Row(Modifier.heightIn(min = 80.dp).padding(start = 20.dp, end = 12.dp, top = 16.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Files", style = MaterialTheme.typography.headlineMedium)
                 Text(
@@ -262,7 +281,7 @@ fun FilesScreen(padding: PaddingValues, message: (String) -> Unit, startShelf: I
         }
         if (!showVault && !inCollections && files.isNotEmpty()) TipCard(
             Tips.FILES, "Do more with a file",
-            "Tap ⋯ on any file to trim, convert, compress or join it, add it to a collection, or seal it into the vault.",
+            "Tap ⋯ on any file to trim, convert, compress or join it, add it to a collection, or seal it into the vault. Touch and hold a file to choose several.",
             Modifier.padding(horizontal = 16.dp, vertical = 4.dp), icon = R.drawable.ic_cut,
         )
         sealing?.let { NoticeBar(R.drawable.ic_lock, it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), tint = LocalPro.current.gold) }
@@ -272,7 +291,7 @@ fun FilesScreen(padding: PaddingValues, message: (String) -> Unit, startShelf: I
                 action = "Cancel", onAction = { uk.jj.grabpro.edit.EditWork.cancel(j.id) })
         }
         when {
-            showVault -> VaultShelf(onSetUpLock = { AppLock.setup.value = 1 }, message = message, search = query)
+            showVault -> VaultShelf(onSetUpLock = { AppLock.setup.value = 1 }, message = message, search = query, sel = sel)
             inCollections && current == null -> CollectionGrid(collections, onOpen = { openCollection = it.id }, onMenu = { collectionMenu = it }, onNew = { newCollection = true })
             files.isEmpty() && watching.isEmpty() -> when {
                 inCollections -> Column {
@@ -289,14 +308,14 @@ fun FilesScreen(padding: PaddingValues, message: (String) -> Unit, startShelf: I
                     Column {
                         Text("Continue watching", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 8.dp, top = 4.dp, bottom = 8.dp))
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            watching.forEach { (f, pd) -> ContinueCard(f, pd.first, pd.second) { open(f) } }
+                            watching.forEach { (f, pd) -> ContinueCard(f, pd.first, pd.second, enabled = !sel.on) { open(f) } }
                         }
                         if (files.isNotEmpty()) Text("Everything", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 8.dp, top = 14.dp))
                     }
                 }
                 items(files, key = { it.uri.toString() }) { f ->
                     FileRow(
-                        f, changes, message,
+                        f, changes, message, sel,
                         onOpen = { open(f) },
                         onSeal = if (lockOn) ({ seal(f) }) else null,
                         onDelete = { pendingDelete = f },
@@ -408,19 +427,19 @@ fun FilesScreen(padding: PaddingValues, message: (String) -> Unit, startShelf: I
             title = { Text("Delete this file?") },
             text = { Text(f.name) },
             confirmButton = {
-                TextButton(onClick = {
-                    val gone = try { if (f.file != null) f.file.delete() else ctx.contentResolver.delete(f.uri, null, null) > 0 } catch (_: Exception) { false }
-                    if (gone) {
-                        Prefs.setPlayPosition(f.uri.toString(), 0)
-                        Shelves.forget(f.uri.toString())
-                    } else message("Couldn't delete ${f.name}. Try deleting it in your Files app.")
-                    pendingDelete = null
-                    refresh++
-                }) { Text("Delete") }
+                TextButton(onClick = { pendingDelete = null; delete(listOf(f)) }) { Text("Delete") }
             },
             dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Cancel") } },
         )
     }
+
+    val picked = if (showVault) emptyList() else files.filter { it.uri.toString() in sel }
+    if (sel.asking && picked.isNotEmpty()) DeleteFilesDialog(
+        if (picked.size == 1) "Delete this file?" else "Delete ${picked.size} files?",
+        if (picked.size == 1) picked.first().name
+        else "They will be deleted from this phone, ${humanSize(picked.sumOf { it.size })} in all." + if (inCollections) " Not just from this collection." else "",
+        onDismiss = { sel.asking = false },
+    ) { sel.clear(); delete(picked) }
 }
 
 @Composable
@@ -476,9 +495,9 @@ private fun CollectionHeader(c: LibCollection, onBack: () -> Unit, onMenu: () ->
 
 /** A part-watched video or sound file, with how far through it is. */
 @Composable
-private fun ContinueCard(f: MediaFile, pos: Long, dur: Long, onClick: () -> Unit) {
+private fun ContinueCard(f: MediaFile, pos: Long, dur: Long, enabled: Boolean = true, onClick: () -> Unit) {
     val thumb = rememberThumb(f)
-    Column(Modifier.width(168.dp).clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick)) {
+    Column(Modifier.width(168.dp).alpha(if (enabled) 1f else 0.4f).clip(RoundedCornerShape(16.dp)).clickable(enabled = enabled, onClick = onClick)) {
         Box(Modifier.fillMaxWidth().height(96.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
             val t = thumb
             if (t != null) Image(t, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -516,14 +535,18 @@ private fun rememberThumb(f: MediaFile): ImageBitmap? {
 
 @Composable
 private fun FileRow(
-    f: MediaFile, changes: Int, message: (String) -> Unit, onOpen: () -> Unit, onDelete: () -> Unit, onRename: () -> Unit, onMoveToGallery: () -> Unit, onSeal: (() -> Unit)?,
+    f: MediaFile, changes: Int, message: (String) -> Unit, sel: Selection, onOpen: () -> Unit, onDelete: () -> Unit, onRename: () -> Unit, onMoveToGallery: () -> Unit, onSeal: (() -> Unit)?,
     onEdit: (() -> Unit)?, onCollect: () -> Unit, onUncollect: (() -> Unit)?,
 ) {
     val ctx = LocalContext.current
     val thumb = rememberThumb(f)
     var menu by remember { mutableStateOf(false) }
     val progress = remember(f.uri, changes) { Prefs.playPosition(f.uri.toString()) to Prefs.playDuration(f.uri.toString()) }
-    ProCard(Modifier.fillMaxWidth(), onClick = onOpen, padding = PaddingValues(start = 10.dp, top = 10.dp, bottom = 10.dp, end = 2.dp)) {
+    val picked = f.uri.toString() in sel
+    ProCard(
+        Modifier.fillMaxWidth().pickable(sel, f.uri.toString(), RoundedCornerShape(22.dp), onOpen), color = pickedColor(picked), edge = pickedEdge(picked),
+        padding = PaddingValues(start = 10.dp, top = 10.dp, bottom = 10.dp, end = 2.dp),
+    ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier.size(width = 96.dp, height = 58.dp).clip(RoundedCornerShape(12.dp))
@@ -542,6 +565,7 @@ private fun FileRow(
             if (progress.first > 0 && progress.second > 0) ProgressLine(
                 (progress.first * 100f / progress.second).coerceIn(0f, 100f), Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(5.dp), height = 3.dp,
             )
+            if (sel.on) Tick(picked, Modifier.align(Alignment.TopStart).padding(5.dp), onPicture = true)
         }
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(f.name, style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
