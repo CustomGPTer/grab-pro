@@ -422,8 +422,8 @@ internal fun EditorScreen(input: EditInput, player: Player, vaultSize: Long?, cl
                                     Text("${i + 1}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                                 }
                                 Text(c.name, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
-                                IconButton(onClick = { clips.add(i - 1, clips.removeAt(i)) }, enabled = i > 0) { Icon(painterResource(R.drawable.ic_up), "Move up") }
-                                IconButton(onClick = { clips.add(i + 1, clips.removeAt(i)) }, enabled = i < clips.size - 1) { Icon(painterResource(R.drawable.ic_down), "Move down") }
+                                IconButton(onClick = { if (i in 1..clips.lastIndex) clips.add(i - 1, clips.removeAt(i)) }, enabled = i > 0) { Icon(painterResource(R.drawable.ic_up), "Move up") }
+                                IconButton(onClick = { if (i in 0 until clips.lastIndex) clips.add(i + 1, clips.removeAt(i)) }, enabled = i < clips.size - 1) { Icon(painterResource(R.drawable.ic_down), "Move down") }
                                 IconButton(onClick = { clips.removeAt(i) }, enabled = i > 0) { Icon(painterResource(R.drawable.ic_close), "Remove") }
                             }
                         }

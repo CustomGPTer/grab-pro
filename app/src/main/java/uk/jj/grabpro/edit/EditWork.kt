@@ -64,7 +64,7 @@ data class EditJob(
 object EditWork {
     val jobs = MutableStateFlow<List<EditJob>>(emptyList())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val cancels = HashMap<String, AtomicBoolean>()
+    private val cancels = java.util.concurrent.ConcurrentHashMap<String, AtomicBoolean>()
     @Volatile private var running = false
     private lateinit var app: Context
 

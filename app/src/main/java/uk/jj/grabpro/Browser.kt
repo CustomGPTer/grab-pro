@@ -635,8 +635,9 @@ class Browser(private val activity: ComponentActivity, startUrl: String?, privat
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
             if (!request.isForMainFrame) return
             val u = request.url.toString()
-            // An address made secure by HTTPS-only failed: offer the plain one.
-            if (wasUpgraded(u)) insecureOffer.value = "http://" + u.removePrefix("https://")
+            // An address made secure by HTTPS-only failed: offer the plain one, but not when the phone is just offline.
+            val online = try { activity.getSystemService(android.net.ConnectivityManager::class.java)?.activeNetwork != null } catch (_: Exception) { true }
+            if (online && wasUpgraded(u)) insecureOffer.value = "http://" + u.removePrefix("https://")
         }
 
         override fun onPageFinished(view: WebView, u: String?) {
@@ -719,6 +720,8 @@ class Browser(private val activity: ComponentActivity, startUrl: String?, privat
             val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
             // A throwaway view whose only job is to reveal where the new window wanted to go.
             val probe = WebView(view.context)
+            // In a private tab it uses the private store too, never the normal tabs' logins.
+            if (profile != null) try { WebViewCompat.setProfile(probe, profile) } catch (_: Throwable) { }
             probe.webViewClient = object : WebViewClient() {
                 private var done = false
                 private fun take(u: String?) {

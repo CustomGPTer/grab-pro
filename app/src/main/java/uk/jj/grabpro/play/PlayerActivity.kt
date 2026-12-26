@@ -458,6 +458,10 @@ class PlayerActivity : ComponentActivity() {
         if (::view.isInitialized) view.useController = !isInPictureInPictureMode
         topBar?.visibility = if (isInPictureInPictureMode) View.GONE else View.VISIBLE
         vlc?.allowControls(!isInPictureInPictureMode)
+        // The small window was swiped away rather than opened up. Some phones still call it one while onStop runs, so the sound went on.
+        if (!isInPictureInPictureMode && !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) && !Prefs.bgAudio.value) {
+            player?.pause(); vlc?.pause()
+        }
     }
 
     override fun onPause() {

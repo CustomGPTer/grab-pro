@@ -1,4 +1,4 @@
-# Grab Pro 1.0.7: source code
+# Grab Pro 1.0.8: source code
 
 Grab Pro is a free Android app that saves videos, music, pictures and files from the pages you visit, with its
 own ad-blocking browser, subscriptions, an editor and an encrypted vault. No adverts, no analytics, no accounts.

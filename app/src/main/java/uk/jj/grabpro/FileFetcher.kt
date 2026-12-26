@@ -265,10 +265,13 @@ object FileFetcher {
                     raf.seek(part.start + part.done.get())
                     c.inputStream.use { input ->
                         val buf = ByteArray(64 * 1024)
+                        var got = false
                         while (true) {
                             if (stop()) throw Stopped()
                             val n = input.read(buf)
-                            if (n < 0) break
+                            // "Here it is", and then nothing: wait and try again a few times, not for ever.
+                            if (n < 0) { if (ranged && !got) throw IOException("The server sent nothing."); break }
+                            got = true
                             limiter.take(n)
                             raf.write(buf, 0, n)
                             part.done.addAndGet(n.toLong())

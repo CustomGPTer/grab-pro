@@ -118,6 +118,19 @@ class FixesTest {
     }
 
     // ---- GP-01 ----
+    /** 1.0.8: a server that says "here is that part" and sends nothing is asked again after a wait, not as fast as it can answer. */
+    @Test fun gpS07_aServerThatSendsNothingIsNotAskedForEver() {
+        val bytes = ByteArray(200_000) { it.toByte() }; val n = java.util.concurrent.atomic.AtomicInteger()
+        TestServer { q, out ->
+            if (n.getAndIncrement() == 0) TestServer.file(bytes, q, out)
+            else out.write("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-99/200000\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+        }.use { s ->
+            val t = kotlin.concurrent.thread { try { FileFetcher.fetch("gps07", s.url + "/a.zip", dir("gps07"), none, 1, 0) { _, _, _ -> } } catch (_: Exception) { } }
+            Thread.sleep(2500); FileFetcher.stop("gps07"); t.join(5000)
+            assertTrue("asked ${s.seen.size} times in 2.5 seconds", s.seen.size in 2..8)
+        }
+    }
+
     @Test fun gp01_aFileWhoseSizeTheServerDoesNotSayArrivesWhole() {
         val body = ByteArray(300_000) { (it % 251).toByte() }
         TestServer { _, out ->

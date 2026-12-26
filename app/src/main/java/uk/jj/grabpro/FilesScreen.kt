@@ -635,4 +635,4 @@ private fun loadPicture(ctx: Context, f: MediaFile, side: Int): androidx.compose
     var sample = 1
     while (bounds.outWidth / (sample * 2) >= side && bounds.outHeight / (sample * 2) >= side) sample *= 2
     open()?.use { android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }) }?.asImageBitmap()
-} catch (_: Exception) { null }
+} catch (_: Exception) { null } catch (_: OutOfMemoryError) { null }
